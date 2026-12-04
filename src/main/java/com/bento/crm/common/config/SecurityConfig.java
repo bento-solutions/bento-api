@@ -78,6 +78,9 @@ public class SecurityConfig {
                                 // Inbound email webhook (a shared secret in the path is the credential)
                                 AntPathRequestMatcher.antMatcher("/public/inbound/**"),
                                 AntPathRequestMatcher.antMatcher("/api/v1/public/inbound/**"),
+                                // Website lead intake (a shared secret in a header is the credential)
+                                AntPathRequestMatcher.antMatcher(HttpMethod.POST, "/public/leads"),
+                                AntPathRequestMatcher.antMatcher(HttpMethod.POST, "/api/v1/public/leads"),
                                 // Client portal sign-in, invitation acceptance and password reset
                                 AntPathRequestMatcher.antMatcher("/portal/auth/**"),
                                 AntPathRequestMatcher.antMatcher("/api/v1/portal/auth/**"),

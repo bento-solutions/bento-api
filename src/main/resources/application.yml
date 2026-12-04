@@ -226,6 +226,12 @@ app:
     document-model: ${AI_DOCUMENT_MODEL:claude-opus-5-5}
     assistant-model: ${AI_ASSISTANT_MODEL:claude-opus-5-5}
     auto-book-confidence: ${AI_AUTO_BOOK_CONFIDENCE:0.85}
+  lead-intake:
+    # POST /public/leads lets our own websites file a visitor who asked to be contacted. The
+    # site's server sends the secret in the X-Lead-Intake-Secret header; the leads land in this
+    # one organization. Either value empty: the endpoint does not exist.
+    secret: ${LEAD_INTAKE_SECRET:}
+    organization-id: ${LEAD_INTAKE_ORGANIZATION_ID:}
   inbound:
     # Inbox addresses are <token>@<domain>, e.g. factures-x7k2m9pq@in.crmbento.com.
     domain: ${INBOUND_DOMAIN:in.crmbento.com}

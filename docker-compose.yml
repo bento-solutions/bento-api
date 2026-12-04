@@ -98,6 +98,9 @@ services:
       AI_DOCUMENT_MODEL: ${AI_DOCUMENT_MODEL:-claude-opus-5-5}
       AI_ASSISTANT_MODEL: ${AI_ASSISTANT_MODEL:-claude-opus-5-5}
       AI_AUTO_BOOK_CONFIDENCE: ${AI_AUTO_BOOK_CONFIDENCE:-0.85}
+      # Website lead intake (POST /public/leads). Either one empty: the endpoint is off.
+      LEAD_INTAKE_SECRET: ${LEAD_INTAKE_SECRET:-}
+      LEAD_INTAKE_ORGANIZATION_ID: ${LEAD_INTAKE_ORGANIZATION_ID:-}
       # Documents inbox. Empty INBOUND_WEBHOOK_SECRET: the email webhook is off. Empty
       # INBOUND_TRUSTED_AUTHSERV_IDS: nothing is booked automatically, everything waits for review.
       INBOUND_DOMAIN: ${INBOUND_DOMAIN:-in.crmbento.com}

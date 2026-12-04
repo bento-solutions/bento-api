@@ -29,6 +29,10 @@ public interface PartnerRepository extends JpaRepository<Partner, UUID>, JpaSpec
     Optional<Partner> findByOrganizationIdAndExternalId(@Param("orgId") UUID orgId,
                                                         @Param("externalId") String externalId);
 
+    /** Everyone with this email, oldest first. {@code email} must already be lower-case. */
+    @Query("SELECT p FROM Partner p WHERE p.organizationId = :orgId AND LOWER(p.email) = :email AND p.deletedAt IS NULL ORDER BY p.createdAt")
+    List<Partner> findActiveByOrganizationIdAndEmail(@Param("orgId") UUID orgId, @Param("email") String email);
+
     long countByOrganizationIdAndTypeAndDeletedAtIsNull(UUID organizationId, Partner.PartnerType type);
 
     /**
