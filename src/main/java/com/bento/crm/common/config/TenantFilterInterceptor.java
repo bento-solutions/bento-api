@@ -72,7 +72,10 @@ public class TenantFilterInterceptor extends OncePerRequestFilter {
             "/api/v1/webhooks/baileys",
             // Stripe's webhook: signature-verified, resolves its tenant from the checkout session.
             "/webhooks/stripe",
-            "/api/v1/webhooks/stripe"
+            "/api/v1/webhooks/stripe",
+            // Website lead intake: a shared secret authenticates, configuration names the tenant.
+            "/public/leads",
+            "/api/v1/public/leads"
     );
 
     private static final List<String> PUBLIC_PREFIXES = List.of(

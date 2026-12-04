@@ -163,6 +163,110 @@ public class PartnerService {
         return saved;
     }
 
+    /** A website lead and whether this request created it (false: the person was already known). */
+    public record WebsiteLead(Partner partner, boolean created) {
+    }
+
+    private static final int MAX_COMMENTS_LENGTH = 8000;
+
+    /**
+     * Files a visitor who asked to be contacted on one of our websites. The same person asking
+     * again (same email, case ignored) is not a second lead: the request is added to the existing
+     * one's comments, whether a form created it or someone entered it by hand, and a lead that
+     * was deleted comes back.
+     */
+    @Transactional
+    public WebsiteLead findOrCreateWebsiteLead(UUID orgId, com.bento.crm.partner.dto.WebsiteLeadRequest request) {
+        String email = normalizeEmail(request.email());
+        String externalId = "web:" + email;
+        String line = websiteLeadLine(request);
+        String message = blankToNull(request.message());
+
+        Optional<Partner> existing = partnerRepository.findByOrganizationIdAndExternalIdIncludingDeleted(orgId, externalId);
+        if (existing.isEmpty()) {
+            existing = partnerRepository.findActiveByOrganizationIdAndEmail(orgId, email).stream().findFirst();
+        }
+        if (existing.isPresent()) {
+            Partner partner = existing.get();
+            partner.setDeletedAt(null);
+            partner.setComments(appendLine(partner.getComments(), line));
+            if (message != null) {
+                partner.setNotes(appendLine(partner.getNotes(), message));
+            }
+            if (partner.getPhone() == null) {
+                partner.setPhone(blankToNull(request.phone()));
+            }
+            if (partner.getCompanyName() == null) {
+                partner.setCompanyName(blankToNull(request.company()));
+            }
+            return new WebsiteLead(partnerRepository.save(partner), false);
+        }
+
+        String brandName = blankToNull(request.brand());
+        UUID brandId = brandName == null
+                ? resolveBrandId(null, orgId)
+                // A page that names its product line must not be filed under another one.
+                : brandRepository.findByOrganizationIdAndNameIgnoreCase(orgId, brandName).map(Brand::getId).orElse(null);
+        Partner partner = Partner.builder()
+                .type(Partner.PartnerType.LEAD)
+                .name(request.name().strip())
+                .companyName(blankToNull(request.company()))
+                .email(email)
+                .phone(blankToNull(request.phone()))
+                .source(Partner.PartnerSource.WEBSITE)
+                .stage(Partner.PartnerStage.NEW)
+                .brandId(brandId)
+                .comments(line)
+                .notes(message)
+                .productInterests(List.<Map<String, Object>>of())
+                .campaigns(List.<Map<String, Object>>of())
+                .externalId(externalId)
+                .sourceUrl(blankToNull(request.sourceUrl()))
+                .build();
+        partner.setOrganizationId(orgId);
+
+        Partner saved = partnerRepository.saveAndFlush(partner);
+        eventPublisher.publishEvent(com.bento.crm.automation.event.EntityChangedEvent.builder()
+                .organizationId(orgId)
+                .trigger(com.bento.crm.automation.model.AutomationRule.Trigger.PARTNER_CREATED)
+                .entityType("PARTNER")
+                .entityId(saved.getId())
+                .payload(partnerToPayload(saved))
+                .build());
+        return new WebsiteLead(saved, true);
+    }
+
+    /** One dated line saying what the visitor asked for and where. */
+    private static String websiteLeadLine(com.bento.crm.partner.dto.WebsiteLeadRequest request) {
+        StringBuilder line = new StringBuilder("[").append(java.time.LocalDate.now()).append("] Website request");
+        String form = blankToNull(request.form());
+        String url = blankToNull(request.sourceUrl());
+        if (form != null || url != null) {
+            line.append(" (").append(form != null ? form : url);
+            if (form != null && url != null) {
+                line.append(", ").append(url);
+            }
+            line.append(")");
+        }
+        String brand = blankToNull(request.brand());
+        if (brand != null) {
+            line.append(". Product: ").append(brand);
+        }
+        String interest = blankToNull(request.interest());
+        if (interest != null) {
+            line.append(". Interest: ").append(interest);
+        }
+        return line.append(".").toString();
+    }
+
+    /** Adds a line to a free-text field, up to a size no form can push past. */
+    private static String appendLine(String text, String line) {
+        if (text == null || text.isBlank()) {
+            return line;
+        }
+        return text.length() + line.length() >= MAX_COMMENTS_LENGTH ? text : text + "\n" + line;
+    }
+
     public Partner getPartner(UUID id) {
         UUID orgId = TenantContext.getCurrentOrganizationId();
         return partnerRepository.findByOrganizationIdAndId(orgId, id)
