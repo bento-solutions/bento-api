@@ -60,25 +60,29 @@ public class EmployeeService {
         if (!PayrollDtos.CONTRACT_TYPES.contains(contract)) throw new IllegalArgumentException("Unknown contract type: " + contract);
         BigDecimal gross = r.monthlyGross() == null ? BigDecimal.ZERO : r.monthlyGross().setScale(2, RoundingMode.HALF_UP);
         if (gross.signum() < 0) throw new IllegalArgumentException("The monthly gross salary cannot be negative");
+        int dependents = r.dependents() == null ? 0 : r.dependents();
+        if (dependents < 0 || dependents > PayrollRules.MAX_DEPENDENTS) {
+            throw new IllegalArgumentException("Dependents are between 0 and " + PayrollRules.MAX_DEPENDENTS);
+        }
         if (r.costCenterId() != null) {
             costCenters.findByOrganizationIdAndId(orgId, r.costCenterId())
                     .orElseThrow(() -> new ResourceNotFoundException("Cost center not found"));
         }
         Object[] values = {first, last, blank(r.cin()) == null ? null : blank(r.cin()).toUpperCase(Locale.ROOT), blank(r.cnssNumber()),
                 blank(r.jobTitle()), blank(r.department()), contract, r.hireDate(), r.exitDate(), gross, r.costCenterId(),
-                blank(r.email()), blank(r.phone()), blank(r.notes())};
+                blank(r.email()), blank(r.phone()), blank(r.notes()), dependents};
         try {
             if (id == null) {
                 id = jdbc.queryForObject("""
                         INSERT INTO employee (first_name, last_name, cin, cnss_number, job_title, department, contract_type, hire_date,
-                                              exit_date, monthly_gross, cost_center_id, email, phone, notes, organization_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                                              exit_date, monthly_gross, cost_center_id, email, phone, notes, dependents, organization_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                         """, UUID.class, append(values, orgId));
             } else {
                 int n = jdbc.update("""
                         UPDATE employee SET first_name = ?, last_name = ?, cin = ?, cnss_number = ?, job_title = ?, department = ?,
                             contract_type = ?, hire_date = ?, exit_date = ?, monthly_gross = ?, cost_center_id = ?, email = ?,
-                            phone = ?, notes = ?, updated_at = now(), version = version + 1
+                            phone = ?, notes = ?, dependents = ?, updated_at = now(), version = version + 1
                         WHERE organization_id = ? AND id = ? AND deleted_at IS NULL
                         """, append(append(values, orgId), id));
                 if (n == 0) throw new ResourceNotFoundException("Employee not found");
@@ -101,7 +105,8 @@ public class EmployeeService {
                 rs.getString("cin"), rs.getString("cnss_number"), rs.getString("job_title"), rs.getString("department"),
                 rs.getString("contract_type"), rs.getObject("hire_date", LocalDate.class), exit, rs.getBigDecimal("monthly_gross"),
                 rs.getObject("cost_center_id", UUID.class), rs.getString("cc_code"), rs.getString("cc_name"), rs.getString("email"),
-                rs.getString("phone"), rs.getString("notes"), exit == null || exit.isAfter(today));
+                rs.getString("phone"), rs.getString("notes"), exit == null || exit.isAfter(today),
+                rs.getInt("dependents"));
     }
 
     private static String required(String s, String message) {
