@@ -14,7 +14,10 @@ public final class CashPlanDtos {
     /** Where a flow comes from. */
     public static final String RECEIVABLE = "RECEIVABLE", PAYABLE = "PAYABLE", RECURRING_INVOICE = "RECURRING_INVOICE",
             PIPELINE = "PIPELINE", FIXED_CHARGE = "FIXED_CHARGE", RECURRING_COST = "RECURRING_COST",
-            PURCHASE_ORDER = "PURCHASE_ORDER", VAT = "VAT", TAX = "TAX";
+            PURCHASE_ORDER = "PURCHASE_ORDER", VAT = "VAT", TAX = "TAX", PAYROLL = "PAYROLL";
+
+    /** Categories of a PAYROLL flow: net pay, CNSS (employee and employer shares), IR withheld on salaries. */
+    public static final String PAYROLL_NET = "NET_PAY", PAYROLL_CNSS = "CNSS", PAYROLL_IR = "IR_SALARIES";
 
     /** Coverage of a week: below -band, within ±band, above band. */
     public static final String RED = "RED", BLUE = "BLUE", GREEN = "GREEN";
@@ -33,10 +36,12 @@ public final class CashPlanDtos {
     /**
      * Over the plan. receivables and payables are the open invoices and bills; netWorkingCapital is
      * cash + receivables - payables. pipeline is the open deals' expected cash, counted or not.
+     * payroll is the net pay, CNSS and IR of the employees (positive).
      */
     public record Totals(BigDecimal receivables, BigDecimal payables, BigDecimal netWorkingCapital, BigDecimal pipeline,
                          BigDecimal recurringInvoices, BigDecimal fixedCharges, BigDecimal purchaseOrders, BigDecimal vat,
-                         BigDecimal otherTaxes, BigDecimal inflow, BigDecimal outflow, BigDecimal endBalance) {}
+                         BigDecimal otherTaxes, BigDecimal inflow, BigDecimal outflow, BigDecimal endBalance,
+                         BigDecimal payroll) {}
 
     /** The worst status of the plan, its lowest balance and how many weeks fall in each status. */
     public record Coverage(String status, BigDecimal lowestBalance, LocalDate lowestWeek, LocalDate firstRedWeek,
@@ -59,7 +64,8 @@ public final class CashPlanDtos {
     /**
      * Something the plan could not count or had to guess:
      * DEALS_WITHOUT_DATE, OVERDUE_RECEIVABLES, FIXED_CHARGES_FROM_BANK, NO_TAX_PROFILE,
-     * TAX_AMOUNT_UNKNOWN, VAT_FROM_LEDGER_FAILED.
+     * TAX_AMOUNT_UNKNOWN, VAT_FROM_LEDGER_FAILED, PAYROLL_WITHOUT_RUN (employees but no payroll run yet:
+     * their gross pay counts as paid at month end, CNSS and IR still come from the tax calendar).
      */
     public record Gap(String code, int count, BigDecimal amount, List<GapItem> items) {}
 
