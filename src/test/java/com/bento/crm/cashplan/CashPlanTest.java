@@ -70,55 +70,51 @@ class CashPlanTest extends IntegrationTestBase {
     }
 
     @Test
-    void employeesFeedThePayrollSplitByTheLatestRunAndReplaceTheSalaryGuesses() throws Exception {
+    void employeesFeedThePayrollComputedFromThemAndReplaceTheSalaryGuesses() throws Exception {
         String token = signUpAndLogin();
         bank(token, 100000);
         java.time.YearMonth now = java.time.YearMonth.from(TODAY);
-        // Salma stays; Omar leaves at the end of this month.
+        // Salma stays; Omar, two dependents, leaves at the end of this month.
         json(post("/employees"), token, "{\"firstName\": \"Salma\", \"lastName\": \"Bennani\", \"hireDate\": \"2025-01-01\", \"monthlyGross\": 10000}", 201);
-        json(post("/employees"), token, "{\"firstName\": \"Omar\", \"lastName\": \"Alaoui\", \"hireDate\": \"2025-01-01\", \"monthlyGross\": 6000,"
-                + " \"exitDate\": \"" + now.atEndOfMonth() + "\"}", 201);
+        JsonNode omar = json(post("/employees"), token, "{\"firstName\": \"Omar\", \"lastName\": \"Alaoui\", \"hireDate\": \"2025-01-01\", \"monthlyGross\": 6000,"
+                + " \"dependents\": 2, \"exitDate\": \"" + now.atEndOfMonth() + "\"}", 201);
+        assertThat(omar.get("dependents").asInt()).isEqualTo(2);
+        json(post("/employees"), token, "{\"firstName\": \"Ali\", \"lastName\": \"Tazi\", \"hireDate\": \"2025-01-01\", \"dependents\": 7}", 400);
         // A salary expense marked as a fixed charge: the employees replace it.
         json(post("/expenses"), token, """
                 {"expenseDate": "%s", "category": "SALARIES", "description": "Salaires", "amount": 15000,
                  "paymentMethod": "BANK_TRANSFER", "costCenterId": "%s", "fixedCharge": true}
                 """.formatted(TODAY.minusDays(3), costCenter(token)), 201);
 
-        // No payroll run yet: the gross pay counts as net pay at month end, and the plan says so.
+        // No payroll run: computed. Salma net 8,903.64, IR 601.56; Omar net 5,595.60, no IR after his dependents.
         JsonNode p = plan(token, "months=2&pipeline=false");
         List<JsonNode> pay = items(p, "PAYROLL");
         List<JsonNode> net = ofCategory(pay, "NET_PAY");
         assertThat(net.get(0).get("date").asText()).isEqualTo(now.atEndOfMonth().toString());
-        assertThat(net.get(0).get("amount").decimalValue()).isEqualByComparingTo("-16000");
+        assertThat(net.get(0).get("amount").decimalValue()).isEqualByComparingTo("-14499.24");
         assertThat(net.get(0).get("label").asText()).isEqualTo(now.toString());
         assertThat(net.get(1).get("date").asText()).isEqualTo(now.plusMonths(1).atEndOfMonth().toString());
-        assertThat(net.get(1).get("amount").decimalValue()).isEqualByComparingTo("-10000");
-        assertThat(ofCategory(pay, "CNSS")).isEmpty();
-        assertThat(ofCategory(items(p, "FIXED_CHARGE"), "SALARIES")).isEmpty();
-        JsonNode gap = gap(p, "PAYROLL_WITHOUT_RUN");
-        assertThat(gap.get("count").asInt()).isEqualTo(2);
-        assertThat(gap.get("amount").decimalValue()).isEqualByComparingTo("16000");
-        assertThat(p.get("totals").get("payroll").decimalValue()).isEqualByComparingTo(sumOf(pay).negate());
-
-        // Last month's run gives the split: net + other deductions 85.5 %, CNSS 25.5 %, IR 10 % of the gross.
-        json(post("/payroll-runs"), token, """
-                {"period": "%s", "grossSalaries": 16000, "employeeSocial": 720, "incomeTax": 1600, "otherDeductions": 80,
-                 "employerSocial": 3360}
-                """.formatted(now.minusMonths(1)), 201);
-        p = plan(token, "months=2&pipeline=false");
-        pay = items(p, "PAYROLL");
-        net = ofCategory(pay, "NET_PAY");
-        assertThat(net.get(0).get("amount").decimalValue()).isEqualByComparingTo("-13680");
-        assertThat(net.get(1).get("amount").decimalValue()).isEqualByComparingTo("-8550");
+        assertThat(net.get(1).get("amount").decimalValue()).isEqualByComparingTo("-8903.64");
         List<JsonNode> cnss = ofCategory(pay, "CNSS");
         assertThat(cnss.get(0).get("date").asText()).isEqualTo(now.plusMonths(1).atDay(10).toString());
-        assertThat(cnss.get(0).get("amount").decimalValue()).isEqualByComparingTo("-4080");
+        assertThat(cnss.get(0).get("amount").decimalValue()).isEqualByComparingTo("-3914.40");
         assertThat(cnss.get(0).get("label").asText()).isEqualTo(now.toString());
         List<JsonNode> ir = ofCategory(pay, "IR_SALARIES");
         assertThat(ir.get(0).get("date").asText()).isEqualTo(now.plusMonths(1).atEndOfMonth().toString());
-        assertThat(ir.get(0).get("amount").decimalValue()).isEqualByComparingTo("-1600");
-        assertThat(gap(p, "PAYROLL_WITHOUT_RUN")).isNull();
+        assertThat(ir.get(0).get("amount").decimalValue()).isEqualByComparingTo("-601.56");
         assertThat(ofCategory(items(p, "FIXED_CHARGE"), "SALARIES")).isEmpty();
+        assertThat(gap(p, "PAYROLL_WITHOUT_RUN")).isNull();
+        assertThat(p.get("totals").get("payroll").decimalValue()).isEqualByComparingTo(sumOf(pay).negate());
+
+        // The calculation behind it, as the run form gets it.
+        JsonNode c = json(get("/payroll-runs/compute?period=" + now), token, null, 200);
+        assertThat(c.get("payslips")).hasSize(2);
+        assertThat(c.get("grossSalaries").decimalValue()).isEqualByComparingTo("16000");
+        assertThat(c.get("employeeSocial").decimalValue()).isEqualByComparingTo("899.20");
+        assertThat(c.get("incomeTax").decimalValue()).isEqualByComparingTo("601.56");
+        assertThat(c.get("employerSocial").decimalValue()).isEqualByComparingTo("3015.20");
+        assertThat(c.get("rulesYear").asInt()).isEqualTo(2026);
+        json(get("/payroll-runs/compute?period=2026-13"), token, null, 400);
 
         // This month's own run is used as entered.
         JsonNode run = json(post("/payroll-runs"), token, """
@@ -129,6 +125,7 @@ class CashPlanTest extends IntegrationTestBase {
         assertThat(net.get(0).get("amount").decimalValue()).isEqualByComparingTo("-14057.5");
         assertThat(net.get(0).get("refType").asText()).isEqualTo("PAYROLL_RUN");
         assertThat(net.get(0).get("refId").asText()).isEqualTo(run.get("id").asText());
+        assertThat(net.get(1).get("amount").decimalValue()).isEqualByComparingTo("-8903.64");
     }
 
     @Test

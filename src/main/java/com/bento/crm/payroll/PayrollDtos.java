@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 
-/** Payroll, step 1: employees and the month's payroll totals (no payroll calculation). */
+/** Payroll: employees, the month's payroll totals, and the payroll computed from the employees. */
 public final class PayrollDtos {
 
     private PayrollDtos() {}
@@ -20,13 +20,13 @@ public final class PayrollDtos {
                                   @Size(max = 120) String jobTitle, @Size(max = 80) String department,
                                   String contractType, LocalDate hireDate, LocalDate exitDate, BigDecimal monthlyGross,
                                   UUID costCenterId, @Size(max = 255) String email, @Size(max = 40) String phone,
-                                  @Size(max = 2000) String notes) {}
+                                  @Size(max = 2000) String notes, Integer dependents) {}
 
     /** active: no exit date, or one still ahead. */
     public record Employee(UUID id, String firstName, String lastName, String cin, String cnssNumber, String jobTitle,
                            String department, String contractType, LocalDate hireDate, LocalDate exitDate,
                            BigDecimal monthlyGross, UUID costCenterId, String costCenterCode, String costCenterName,
-                           String email, String phone, String notes, boolean active) {}
+                           String email, String phone, String notes, boolean active, int dependents) {}
 
     public record Allocation(UUID costCenterId, BigDecimal percent) {}
 
@@ -39,4 +39,20 @@ public final class PayrollDtos {
     public record Run(UUID id, String period, LocalDate date, BigDecimal grossSalaries, BigDecimal employeeSocial,
                       BigDecimal incomeTax, BigDecimal otherDeductions, BigDecimal netPay, BigDecimal employerSocial,
                       List<Allocation> costCenterAllocations, String notes, UUID entryId) {}
+
+    /**
+     * One employee's computed month. employerSocial = cnssEmployer + familyAllowances + trainingTax + amoEmployer.
+     * note: CHECK_EXEMPTION for insertion contracts and interns, which may be exempt.
+     */
+    public record Payslip(UUID employeeId, String name, String contractType, int dependents, int daysEmployed, int daysInMonth,
+                          BigDecimal gross, BigDecimal cnssEmployee, BigDecimal amoEmployee, BigDecimal professionalExpenses,
+                          BigDecimal netTaxable, BigDecimal incomeTaxBeforeFamily, BigDecimal familyReduction,
+                          BigDecimal incomeTax, BigDecimal netPay, BigDecimal cnssEmployer, BigDecimal familyAllowances,
+                          BigDecimal trainingTax, BigDecimal amoEmployer, BigDecimal employerSocial, UUID costCenterId,
+                          String note) {}
+
+    /** GET /payroll-runs/compute: the payslips and the totals a RunRequest takes. rulesYear: the rates used. */
+    public record Computation(String period, int rulesYear, List<Payslip> payslips, BigDecimal grossSalaries,
+                              BigDecimal employeeSocial, BigDecimal incomeTax, BigDecimal netPay, BigDecimal employerSocial,
+                              List<Allocation> costCenterAllocations) {}
 }

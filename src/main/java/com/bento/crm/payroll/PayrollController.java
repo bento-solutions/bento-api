@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.*;
 import java.util.List;
 import java.util.UUID;
 
-/** Payroll, step 1: employees and payroll runs, under the general ledger's rights. */
+/** Payroll: employees, payroll runs and the payroll calculation, under the general ledger's rights. */
 @RestController
 @RequiredArgsConstructor
 @Tag(name = "Payroll")
@@ -21,6 +21,7 @@ public class PayrollController {
 
     private final EmployeeService employees;
     private final PayrollRunService runs;
+    private final PayrollCalculator calculator;
 
     @GetMapping("/employees")
     @PreAuthorize(READ)
@@ -58,6 +59,13 @@ public class PayrollController {
     @PreAuthorize(READ)
     public List<PayrollDtos.Run> runs(@RequestParam(required = false) Integer year) {
         return runs.list(year);
+    }
+
+    /** The month's payroll computed from the employees; saves nothing. */
+    @GetMapping("/payroll-runs/compute")
+    @PreAuthorize(READ)
+    public PayrollDtos.Computation compute(@RequestParam String period) {
+        return calculator.compute(period);
     }
 
     @PostMapping("/payroll-runs")

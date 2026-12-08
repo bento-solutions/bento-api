@@ -13,6 +13,8 @@ import com.bento.crm.ledger.service.LedgerVatService;
 import com.bento.crm.tax.model.TaxDeadline;
 import com.bento.crm.tax.model.TaxProfile;
 import com.bento.crm.tax.service.TaxRules;
+import com.bento.crm.payroll.PayrollCalculator;
+import com.bento.crm.payroll.PayrollDtos;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -48,12 +50,11 @@ import java.util.regex.Pattern;
  *   <li>IS instalments and return, IR on salaries and CNSS: the amount on the deadline, else the
  *       last one paid of the same kind. CNSS is left out when social charges already come from a fixed
  *       charge or the bank lines.</li>
- *   <li>Payroll, from the employees: each month's gross pay of those employed that month, split by
- *       the latest payroll run into net pay (paid at month end), CNSS (the 10th of the next month) and
- *       IR (end of the next month); a month with its own run uses its amounts. Without any run the
- *       gross pay counts as net pay. The employees replace the salaries (and, with a run, the social
- *       charges) guessed from fixed charges and bank lines, and from this month on the CNSS and IR of
- *       the tax calendar.</li>
+ *   <li>Payroll, from the employees: each month's payroll computed by the {@link PayrollCalculator}
+ *       (or the month's own payroll run when there is one), as net pay (paid at month end), CNSS with
+ *       AMO, employee and employer (the 10th of the next month) and IR (end of the next month). The
+ *       employees replace the salaries and social charges guessed from fixed charges and bank lines,
+ *       and from this month on the CNSS and IR of the tax calendar.</li>
  * </ul>
  * Everything but open invoices and bills is an estimate; nothing is booked.
  * Not transactional: the VAT summary of a period runs in its own transaction, and one that fails
@@ -76,6 +77,7 @@ public class CashPlanService {
     private final CashRegisterService cashRegisterService;
     private final LedgerVatService ledgerVat;
     private final JdbcTemplate jdbc;
+    private final PayrollCalculator calculator;
 
     public Plan plan(int months, BigDecimal band, boolean withPipeline) {
         return plan(months, band, withPipeline, LocalDate.now());
@@ -103,11 +105,11 @@ public class CashPlanService {
             items.add(new Item(f.date(), null, RECURRING_INVOICE, f.label(), null, f.amount(), vatIn(f.amount()), null, null, true));
         }
 
-        Payroll payroll = payroll(orgId, today, end, gaps);
+        Payroll payroll = payroll(orgId, today, end);
         Set<String> covered = new HashSet<>();
         List<Item> fixed = fixedCharges(orgId, today, end, covered);
         if (payroll.active()) {
-            // The employees replace the salaries (and, with a run, the social charges) guessed elsewhere.
+            // The employees replace the salaries and social charges guessed elsewhere.
             fixed.removeIf(i -> payroll.replaces().contains(i.category()));
             covered.addAll(payroll.replaces());
         }
@@ -127,7 +129,7 @@ public class CashPlanService {
         if (withPipeline) items.addAll(pipeline);
         items.addAll(purchaseOrders(orgId, today, end));
 
-        // With a payroll run, the payroll holds the CNSS from this month on; last month's comes from the tax calendar.
+        // With employees, the payroll holds the CNSS from this month on; last month's comes from the tax calendar.
         boolean socialCovered = !payroll.replaces().contains("SOCIAL_CHARGES") && (covered.contains("SOCIAL_CHARGES")
                 || costs.monthly().stream().anyMatch(c -> "SOCIAL_CHARGES".equals(c.category())));
         items.addAll(taxes(orgId, today, end, items, socialCovered, payroll.taxesFrom(), gaps));
@@ -327,58 +329,35 @@ public class CashPlanService {
     /** One month's payroll: what goes to the staff (net pay and other deductions), to the CNSS and as IR. */
     private record PayrollMonth(UUID runId, BigDecimal net, BigDecimal cnss, BigDecimal ir) {}
 
-    private Payroll payroll(UUID orgId, LocalDate today, LocalDate end, List<Gap> gaps) {
-        record Employee(LocalDate hired, LocalDate left, BigDecimal gross) {}
-        List<Employee> staff = jdbc.query("""
-                SELECT hire_date, exit_date, monthly_gross FROM employee
-                WHERE organization_id = ? AND deleted_at IS NULL AND monthly_gross > 0
-                """, (rs, i) -> new Employee(rs.getDate("hire_date").toLocalDate(), date(rs.getDate("exit_date")),
-                rs.getBigDecimal("monthly_gross")), orgId);
+    private Payroll payroll(UUID orgId, LocalDate today, LocalDate end) {
+        List<PayrollCalculator.Staff> staff = calculator.staff(orgId);
         if (staff.isEmpty()) return new Payroll(List.of(), Set.of(), null);
 
         Map<YearMonth, PayrollMonth> runs = new HashMap<>();
-        PayrollMonth[] latest = {null};
-        BigDecimal[] latestGross = {null};
         jdbc.query("""
-                SELECT id, period, gross_salaries, employee_social, income_tax, other_deductions, net_pay, employer_social
-                FROM payroll_run WHERE organization_id = ? AND deleted_at IS NULL ORDER BY period
+                SELECT id, period, employee_social, income_tax, other_deductions, net_pay, employer_social
+                FROM payroll_run WHERE organization_id = ? AND deleted_at IS NULL
                 """, rs -> {
-            PayrollMonth m = new PayrollMonth(rs.getObject("id", UUID.class),
+            runs.put(YearMonth.parse(rs.getString("period")), new PayrollMonth(rs.getObject("id", UUID.class),
                     rs.getBigDecimal("net_pay").add(rs.getBigDecimal("other_deductions")),
                     rs.getBigDecimal("employee_social").add(rs.getBigDecimal("employer_social")),
-                    rs.getBigDecimal("income_tax"));
-            runs.put(YearMonth.parse(rs.getString("period")), m);
-            latest[0] = m;
-            latestGross[0] = rs.getBigDecimal("gross_salaries");
+                    rs.getBigDecimal("income_tax")));
         }, orgId);
 
         List<Item> items = new ArrayList<>();
         YearMonth first = YearMonth.from(today);
         for (YearMonth m = first; !m.atDay(1).isAfter(end); m = m.plusMonths(1)) {
-            final YearMonth month = m;
-            BigDecimal gross = staff.stream()
-                    .filter(e -> !e.hired().isAfter(month.atEndOfMonth()) && (e.left() == null || !e.left().isBefore(month.atDay(1))))
-                    .map(Employee::gross).reduce(ZERO, BigDecimal::add);
             PayrollMonth p = runs.get(m);
-            boolean fromRun = p != null;
             if (p == null) {
-                if (gross.signum() <= 0) continue;
-                p = latest[0] == null ? new PayrollMonth(null, gross, null, null)
-                        : new PayrollMonth(null, share(gross, latest[0].net(), latestGross[0]),
-                                share(gross, latest[0].cnss(), latestGross[0]), share(gross, latest[0].ir(), latestGross[0]));
+                PayrollDtos.Computation c = PayrollCalculator.compute(staff, m);
+                if (c.grossSalaries().signum() <= 0) continue;
+                p = new PayrollMonth(null, c.netPay(), c.employeeSocial().add(c.employerSocial()), c.incomeTax());
             }
             String period = m.toString();
-            String refType = fromRun ? "PAYROLL_RUN" : null;
+            String refType = p.runId() != null ? "PAYROLL_RUN" : null;
             addPayroll(items, m.atEndOfMonth(), m, period, PAYROLL_NET, p.net(), refType, p.runId(), today, end);
             addPayroll(items, m.plusMonths(1).atDay(10), m, period, PAYROLL_CNSS, p.cnss(), refType, p.runId(), today, end);
             addPayroll(items, m.plusMonths(1).atEndOfMonth(), m, period, PAYROLL_IR, p.ir(), refType, p.runId(), today, end);
-        }
-        if (latest[0] == null) {
-            BigDecimal monthly = staff.stream()
-                    .filter(e -> !e.hired().isAfter(today) && (e.left() == null || !e.left().isBefore(today)))
-                    .map(Employee::gross).reduce(ZERO, BigDecimal::add);
-            gaps.add(new Gap("PAYROLL_WITHOUT_RUN", staff.size(), monthly, List.of()));
-            return new Payroll(items, Set.of("SALARIES"), null);
         }
         return new Payroll(items, Set.of("SALARIES", "SOCIAL_CHARGES"), first);
     }
@@ -388,12 +367,6 @@ public class CashPlanService {
         if (amount == null || amount.signum() <= 0 || date.isBefore(today) || date.isAfter(end)) return;
         items.add(new Item(date, month.atEndOfMonth(), PAYROLL, period, category,
                 amount.setScale(2, RoundingMode.HALF_UP).negate(), ZERO, refType, refId, true));
-    }
-
-    /** part / whole of the latest run, applied to this month's gross pay. */
-    private static BigDecimal share(BigDecimal gross, BigDecimal part, BigDecimal whole) {
-        if (whole == null || whole.signum() <= 0) return null;
-        return gross.multiply(part).divide(whole, 2, RoundingMode.HALF_UP);
     }
 
     private record Stored(UUID id, String status, BigDecimal amount) {}
