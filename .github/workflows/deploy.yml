@@ -2,7 +2,8 @@ name: Build and deploy crm-backend
 
 # Branch-routed pipeline:
 #   push to main -> production  (api.crmbento.com,    /srv/bento/apps/crm-backend,     :<sha> + :latest)
-#   push to dev  -> dev         (apidev.crmbento.com, /srv/bento/apps/crm-backend-dev, :dev-<sha> + :dev)
+#   push to dev  -> build only  (:dev-<sha> + :dev). No dev environment on the server: it runs
+#                  production only, so the deploy and bot jobs are skipped off main.
 on:
   push:
     branches: [main, dev]
@@ -71,6 +72,9 @@ jobs:
 
   deploy:
     needs: build
+    # Production only: the VPS has no room for a dev stack. Pushes to dev still build the
+    # image (tagged dev-<sha>) but never touch the server.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -117,7 +121,7 @@ jobs:
 
   bot:
     needs: [changes, build, deploy]
-    if: needs.changes.outputs.bot == 'true'
+    if: github.ref == 'refs/heads/main' && needs.changes.outputs.bot == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
