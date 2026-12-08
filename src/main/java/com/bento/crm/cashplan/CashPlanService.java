@@ -22,6 +22,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Date;
 import java.time.DayOfWeek;
+import java.time.YearMonth;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.time.temporal.TemporalAdjusters;
@@ -47,6 +48,12 @@ import java.util.regex.Pattern;
  *   <li>IS instalments and return, IR on salaries and CNSS: the amount on the deadline, else the
  *       last one paid of the same kind. CNSS is left out when social charges already come from a fixed
  *       charge or the bank lines.</li>
+ *   <li>Payroll, from the employees: each month's gross pay of those employed that month, split by
+ *       the latest payroll run into net pay (paid at month end), CNSS (the 10th of the next month) and
+ *       IR (end of the next month); a month with its own run uses its amounts. Without any run the
+ *       gross pay counts as net pay. The employees replace the salaries (and, with a run, the social
+ *       charges) guessed from fixed charges and bank lines, and from this month on the CNSS and IR of
+ *       the tax calendar.</li>
  * </ul>
  * Everything but open invoices and bills is an estimate; nothing is booked.
  * Not transactional: the VAT summary of a period runs in its own transaction, and one that fails
@@ -96,8 +103,16 @@ public class CashPlanService {
             items.add(new Item(f.date(), null, RECURRING_INVOICE, f.label(), null, f.amount(), vatIn(f.amount()), null, null, true));
         }
 
+        Payroll payroll = payroll(orgId, today, end, gaps);
         Set<String> covered = new HashSet<>();
-        items.addAll(fixedCharges(orgId, today, end, covered));
+        List<Item> fixed = fixedCharges(orgId, today, end, covered);
+        if (payroll.active()) {
+            // The employees replace the salaries (and, with a run, the social charges) guessed elsewhere.
+            fixed.removeIf(i -> payroll.replaces().contains(i.category()));
+            covered.addAll(payroll.replaces());
+        }
+        items.addAll(fixed);
+        items.addAll(payroll.items());
         CashService.RecurringCosts costs = cashService.recurringCosts(orgId, today, end, covered);
         for (BankDtos.ForecastItem f : costs.items()) {
             items.add(new Item(f.date(), f.date(), RECURRING_COST, f.label(), f.label(), f.amount(), ZERO, null, null, true));
@@ -112,9 +127,10 @@ public class CashPlanService {
         if (withPipeline) items.addAll(pipeline);
         items.addAll(purchaseOrders(orgId, today, end));
 
-        boolean socialCovered = covered.contains("SOCIAL_CHARGES")
-                || costs.monthly().stream().anyMatch(c -> "SOCIAL_CHARGES".equals(c.category()));
-        items.addAll(taxes(orgId, today, end, items, socialCovered, gaps));
+        // With a payroll run, the payroll holds the CNSS from this month on; last month's comes from the tax calendar.
+        boolean socialCovered = !payroll.replaces().contains("SOCIAL_CHARGES") && (covered.contains("SOCIAL_CHARGES")
+                || costs.monthly().stream().anyMatch(c -> "SOCIAL_CHARGES".equals(c.category())));
+        items.addAll(taxes(orgId, today, end, items, socialCovered, payroll.taxesFrom(), gaps));
         items.sort(Comparator.comparing(Item::date).thenComparing(Item::source));
 
         List<Week> weeks = weeks(items, cash.total(), today, end, b);
@@ -300,11 +316,91 @@ public class CashPlanService {
         return items;
     }
 
+    /**
+     * The payroll flows. replaces: the fixed-charge and bank categories they stand for. taxesFrom: the
+     * first month whose CNSS and IR the tax calendar no longer counts (null: it counts them all).
+     */
+    private record Payroll(List<Item> items, Set<String> replaces, YearMonth taxesFrom) {
+        boolean active() { return !items.isEmpty() || !replaces.isEmpty(); }
+    }
+
+    /** One month's payroll: what goes to the staff (net pay and other deductions), to the CNSS and as IR. */
+    private record PayrollMonth(UUID runId, BigDecimal net, BigDecimal cnss, BigDecimal ir) {}
+
+    private Payroll payroll(UUID orgId, LocalDate today, LocalDate end, List<Gap> gaps) {
+        record Employee(LocalDate hired, LocalDate left, BigDecimal gross) {}
+        List<Employee> staff = jdbc.query("""
+                SELECT hire_date, exit_date, monthly_gross FROM employee
+                WHERE organization_id = ? AND deleted_at IS NULL AND monthly_gross > 0
+                """, (rs, i) -> new Employee(rs.getDate("hire_date").toLocalDate(), date(rs.getDate("exit_date")),
+                rs.getBigDecimal("monthly_gross")), orgId);
+        if (staff.isEmpty()) return new Payroll(List.of(), Set.of(), null);
+
+        Map<YearMonth, PayrollMonth> runs = new HashMap<>();
+        PayrollMonth[] latest = {null};
+        BigDecimal[] latestGross = {null};
+        jdbc.query("""
+                SELECT id, period, gross_salaries, employee_social, income_tax, other_deductions, net_pay, employer_social
+                FROM payroll_run WHERE organization_id = ? AND deleted_at IS NULL ORDER BY period
+                """, rs -> {
+            PayrollMonth m = new PayrollMonth(rs.getObject("id", UUID.class),
+                    rs.getBigDecimal("net_pay").add(rs.getBigDecimal("other_deductions")),
+                    rs.getBigDecimal("employee_social").add(rs.getBigDecimal("employer_social")),
+                    rs.getBigDecimal("income_tax"));
+            runs.put(YearMonth.parse(rs.getString("period")), m);
+            latest[0] = m;
+            latestGross[0] = rs.getBigDecimal("gross_salaries");
+        }, orgId);
+
+        List<Item> items = new ArrayList<>();
+        YearMonth first = YearMonth.from(today);
+        for (YearMonth m = first; !m.atDay(1).isAfter(end); m = m.plusMonths(1)) {
+            final YearMonth month = m;
+            BigDecimal gross = staff.stream()
+                    .filter(e -> !e.hired().isAfter(month.atEndOfMonth()) && (e.left() == null || !e.left().isBefore(month.atDay(1))))
+                    .map(Employee::gross).reduce(ZERO, BigDecimal::add);
+            PayrollMonth p = runs.get(m);
+            boolean fromRun = p != null;
+            if (p == null) {
+                if (gross.signum() <= 0) continue;
+                p = latest[0] == null ? new PayrollMonth(null, gross, null, null)
+                        : new PayrollMonth(null, share(gross, latest[0].net(), latestGross[0]),
+                                share(gross, latest[0].cnss(), latestGross[0]), share(gross, latest[0].ir(), latestGross[0]));
+            }
+            String period = m.toString();
+            String refType = fromRun ? "PAYROLL_RUN" : null;
+            addPayroll(items, m.atEndOfMonth(), m, period, PAYROLL_NET, p.net(), refType, p.runId(), today, end);
+            addPayroll(items, m.plusMonths(1).atDay(10), m, period, PAYROLL_CNSS, p.cnss(), refType, p.runId(), today, end);
+            addPayroll(items, m.plusMonths(1).atEndOfMonth(), m, period, PAYROLL_IR, p.ir(), refType, p.runId(), today, end);
+        }
+        if (latest[0] == null) {
+            BigDecimal monthly = staff.stream()
+                    .filter(e -> !e.hired().isAfter(today) && (e.left() == null || !e.left().isBefore(today)))
+                    .map(Employee::gross).reduce(ZERO, BigDecimal::add);
+            gaps.add(new Gap("PAYROLL_WITHOUT_RUN", staff.size(), monthly, List.of()));
+            return new Payroll(items, Set.of("SALARIES"), null);
+        }
+        return new Payroll(items, Set.of("SALARIES", "SOCIAL_CHARGES"), first);
+    }
+
+    private static void addPayroll(List<Item> items, LocalDate date, YearMonth month, String period, String category,
+                                   BigDecimal amount, String refType, UUID refId, LocalDate today, LocalDate end) {
+        if (amount == null || amount.signum() <= 0 || date.isBefore(today) || date.isAfter(end)) return;
+        items.add(new Item(date, month.atEndOfMonth(), PAYROLL, period, category,
+                amount.setScale(2, RoundingMode.HALF_UP).negate(), ZERO, refType, refId, true));
+    }
+
+    /** part / whole of the latest run, applied to this month's gross pay. */
+    private static BigDecimal share(BigDecimal gross, BigDecimal part, BigDecimal whole) {
+        if (whole == null || whole.signum() <= 0) return null;
+        return gross.multiply(part).divide(whole, 2, RoundingMode.HALF_UP);
+    }
+
     private record Stored(UUID id, String status, BigDecimal amount) {}
 
     /** VAT and the other taxes of the company's own tax calendar. */
     private List<Item> taxes(UUID orgId, LocalDate today, LocalDate end, List<Item> flows, boolean socialCovered,
-                             List<Gap> gaps) {
+                             YearMonth payrollFrom, List<Gap> gaps) {
         List<TaxProfile> profiles = jdbc.query("""
                 SELECT vat_regime, corporate_tax, fiscal_year_end_month, has_employees FROM tax_profile
                 WHERE organization_id = ? AND partner_id IS NULL AND deleted_at IS NULL AND is_active ORDER BY created_at LIMIT 1
@@ -378,6 +474,8 @@ public class CashPlanService {
                 continue;
             }
             if (d.kind() == TaxDeadline.Kind.IR_ANNUAL_SALARIES) continue; // a declaration, nothing to pay
+            if (payrollFrom != null && (d.kind() == TaxDeadline.Kind.CNSS || d.kind() == TaxDeadline.Kind.IR_SALARIES)
+                    && !YearMonth.from(d.periodStart()).isBefore(payrollFrom)) continue; // in the payroll
             if (d.kind() == TaxDeadline.Kind.CNSS && socialCovered) continue; // already in the social charges
             BigDecimal amount = s != null && s.amount() != null ? s.amount() : lastPaid.get(kind);
             if (amount == null) {
@@ -460,7 +558,7 @@ public class CashPlanService {
                 pipeline.stream().map(Item::amount).reduce(ZERO, BigDecimal::add), total(items, RECURRING_INVOICE),
                 total(items, FIXED_CHARGE).add(total(items, RECURRING_COST)).negate(), total(items, PURCHASE_ORDER).negate(),
                 total(items, VAT).negate(), total(items, TAX).negate(), inflow, outflow,
-                weeks.isEmpty() ? cash : weeks.get(weeks.size() - 1).balance());
+                weeks.isEmpty() ? cash : weeks.get(weeks.size() - 1).balance(), total(items, PAYROLL).negate());
     }
 
     // ── Helpers ──

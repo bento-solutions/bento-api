@@ -61,6 +61,76 @@ class CashPlanTest extends IntegrationTestBase {
         return null;
     }
 
+    private static BigDecimal sumOf(List<JsonNode> items) {
+        return items.stream().map(i -> i.get("amount").decimalValue()).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static List<JsonNode> ofCategory(List<JsonNode> items, String category) {
+        return items.stream().filter(i -> category.equals(i.path("category").asText())).toList();
+    }
+
+    @Test
+    void employeesFeedThePayrollSplitByTheLatestRunAndReplaceTheSalaryGuesses() throws Exception {
+        String token = signUpAndLogin();
+        bank(token, 100000);
+        java.time.YearMonth now = java.time.YearMonth.from(TODAY);
+        // Salma stays; Omar leaves at the end of this month.
+        json(post("/employees"), token, "{\"firstName\": \"Salma\", \"lastName\": \"Bennani\", \"hireDate\": \"2025-01-01\", \"monthlyGross\": 10000}", 201);
+        json(post("/employees"), token, "{\"firstName\": \"Omar\", \"lastName\": \"Alaoui\", \"hireDate\": \"2025-01-01\", \"monthlyGross\": 6000,"
+                + " \"exitDate\": \"" + now.atEndOfMonth() + "\"}", 201);
+        // A salary expense marked as a fixed charge: the employees replace it.
+        json(post("/expenses"), token, """
+                {"expenseDate": "%s", "category": "SALARIES", "description": "Salaires", "amount": 15000,
+                 "paymentMethod": "BANK_TRANSFER", "costCenterId": "%s", "fixedCharge": true}
+                """.formatted(TODAY.minusDays(3), costCenter(token)), 201);
+
+        // No payroll run yet: the gross pay counts as net pay at month end, and the plan says so.
+        JsonNode p = plan(token, "months=2&pipeline=false");
+        List<JsonNode> pay = items(p, "PAYROLL");
+        List<JsonNode> net = ofCategory(pay, "NET_PAY");
+        assertThat(net.get(0).get("date").asText()).isEqualTo(now.atEndOfMonth().toString());
+        assertThat(net.get(0).get("amount").decimalValue()).isEqualByComparingTo("-16000");
+        assertThat(net.get(0).get("label").asText()).isEqualTo(now.toString());
+        assertThat(net.get(1).get("date").asText()).isEqualTo(now.plusMonths(1).atEndOfMonth().toString());
+        assertThat(net.get(1).get("amount").decimalValue()).isEqualByComparingTo("-10000");
+        assertThat(ofCategory(pay, "CNSS")).isEmpty();
+        assertThat(ofCategory(items(p, "FIXED_CHARGE"), "SALARIES")).isEmpty();
+        JsonNode gap = gap(p, "PAYROLL_WITHOUT_RUN");
+        assertThat(gap.get("count").asInt()).isEqualTo(2);
+        assertThat(gap.get("amount").decimalValue()).isEqualByComparingTo("16000");
+        assertThat(p.get("totals").get("payroll").decimalValue()).isEqualByComparingTo(sumOf(pay).negate());
+
+        // Last month's run gives the split: net + other deductions 85.5 %, CNSS 25.5 %, IR 10 % of the gross.
+        json(post("/payroll-runs"), token, """
+                {"period": "%s", "grossSalaries": 16000, "employeeSocial": 720, "incomeTax": 1600, "otherDeductions": 80,
+                 "employerSocial": 3360}
+                """.formatted(now.minusMonths(1)), 201);
+        p = plan(token, "months=2&pipeline=false");
+        pay = items(p, "PAYROLL");
+        net = ofCategory(pay, "NET_PAY");
+        assertThat(net.get(0).get("amount").decimalValue()).isEqualByComparingTo("-13680");
+        assertThat(net.get(1).get("amount").decimalValue()).isEqualByComparingTo("-8550");
+        List<JsonNode> cnss = ofCategory(pay, "CNSS");
+        assertThat(cnss.get(0).get("date").asText()).isEqualTo(now.plusMonths(1).atDay(10).toString());
+        assertThat(cnss.get(0).get("amount").decimalValue()).isEqualByComparingTo("-4080");
+        assertThat(cnss.get(0).get("label").asText()).isEqualTo(now.toString());
+        List<JsonNode> ir = ofCategory(pay, "IR_SALARIES");
+        assertThat(ir.get(0).get("date").asText()).isEqualTo(now.plusMonths(1).atEndOfMonth().toString());
+        assertThat(ir.get(0).get("amount").decimalValue()).isEqualByComparingTo("-1600");
+        assertThat(gap(p, "PAYROLL_WITHOUT_RUN")).isNull();
+        assertThat(ofCategory(items(p, "FIXED_CHARGE"), "SALARIES")).isEmpty();
+
+        // This month's own run is used as entered.
+        JsonNode run = json(post("/payroll-runs"), token, """
+                {"period": "%s", "grossSalaries": 16500, "employeeSocial": 742.5, "incomeTax": 1700, "otherDeductions": 0,
+                 "employerSocial": 3465}
+                """.formatted(now), 201);
+        net = ofCategory(items(plan(token, "months=2&pipeline=false"), "PAYROLL"), "NET_PAY");
+        assertThat(net.get(0).get("amount").decimalValue()).isEqualByComparingTo("-14057.5");
+        assertThat(net.get(0).get("refType").asText()).isEqualTo("PAYROLL_RUN");
+        assertThat(net.get(0).get("refId").asText()).isEqualTo(run.get("id").asText());
+    }
+
     @Test
     void aFixedExpenseRepeatsMonthlyUntilItIsUnmarked() throws Exception {
         String token = signUpAndLogin();
