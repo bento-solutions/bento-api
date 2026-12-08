@@ -60,6 +60,17 @@ public class ExpenseController {
         return ExpenseResponse.of(e, null, null, service.names(java.util.List.of(e)));
     }
 
+    /** Marks an expense as a fixed charge (it comes back) or not; the cash plan repeats fixed charges. */
+    @PatchMapping("/{id}/fixed-charge")
+    @PreAuthorize("hasAuthority('PAYMENTS_WRITE')")
+    public ExpenseResponse setFixedCharge(@PathVariable UUID id,
+                                          @Valid @RequestBody com.bento.crm.cashplan.FixedCharges.Request request) {
+        var e = service.setFixedCharge(id, request);
+        var list = java.util.List.of(e);
+        ReportRef ref = e.getExpenseReportId() == null ? null : service.reportRefs(list).get(e.getExpenseReportId());
+        return ExpenseResponse.of(e, ref == null ? null : ref.number(), ref == null ? null : ref.status(), service.names(list));
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAuthority('PAYMENTS_DELETE')")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {

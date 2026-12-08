@@ -86,81 +86,11 @@ public class CashService {
 
     BankDtos.Forecast forecast(UUID orgId, BigDecimal start, LocalDate today) {
         LocalDate end = today.plusDays(90);
-        List<BankDtos.ForecastItem> items = new ArrayList<>();
-
-        // Open invoices and bills, on the date they are expected to be paid. Late ones count as this week.
-        jdbc.query("""
-                SELECT * FROM (
-                  SELECT i.id, i.type, i.invoice_number, COALESCE(pa.name, i.customer_name) AS partner,
-                         COALESCE(i.scheduled_payment_date, i.due_date, i.invoice_date + 30) AS expected,
-                         i.total - COALESCE((SELECT SUM(p.amount) FROM payment p WHERE p.invoice_id = i.id AND p.deleted_at IS NULL), 0) AS outstanding
-                  FROM invoice i LEFT JOIN partner pa ON pa.id = i.partner_id
-                  WHERE i.organization_id = ? AND i.deleted_at IS NULL AND i.total IS NOT NULL
-                    AND i.status IN ('SENT', 'PARTIALLY_PAID', 'OVERDUE')
-                ) x WHERE outstanding > 0
-                """, rs -> {
-            Date d = rs.getDate("expected");
-            LocalDate date = d == null ? today : d.toLocalDate();
-            if (date.isBefore(today)) date = today;
-            if (date.isAfter(end)) return;
-            boolean customer = "CUSTOMER".equals(rs.getString("type"));
-            String who = rs.getString("partner");
-            String label = (rs.getString("invoice_number") == null ? "" : rs.getString("invoice_number") + " ")
-                    + (who == null ? "" : who);
-            BigDecimal amount = rs.getBigDecimal("outstanding");
-            items.add(new BankDtos.ForecastItem(date, customer ? "RECEIVABLE" : "PAYABLE", label.trim(),
-                    customer ? amount : amount.negate(), rs.getObject("id", UUID.class)));
-        }, orgId);
-
-        // Recurring invoices still to be issued: cash comes in after their payment terms.
-        for (RecurringInvoice r : recurringRepository.findByOrganizationId(orgId, org.springframework.data.domain.Pageable.unpaged())) {
-            if (r.getStatus() != RecurringInvoice.Status.ACTIVE || r.getNextRunDate() == null) continue;
-            BigDecimal gross = InvoiceService.grossOfLines(r.getLines());
-            if (gross == null || gross.signum() <= 0) continue;
-            int terms = r.getPaymentTermsDays() == null ? 30 : r.getPaymentTermsDays();
-            LocalDate run = r.getNextRunDate();
-            for (int guard = 0; guard < 200 && !run.isAfter(end); guard++) {
-                if (r.getEndDate() != null && run.isAfter(r.getEndDate())) break;
-                LocalDate cash = run.plusDays(terms);
-                if (cash.isBefore(today)) cash = today;
-                if (!cash.isAfter(end)) {
-                    items.add(new BankDtos.ForecastItem(cash, "RECURRING_INVOICE", r.getName(), gross, null));
-                }
-                run = next(run, r.getFrequency(), r.getIntervalCount() == null ? 1 : Math.max(1, r.getIntervalCount()));
-            }
-        }
-
-        // Costs that come back every month (salaries, CNSS, rent...): their average per month over
-        // the months they were seen in the last three full months (a company's first statements
-        // often cover only two), on the day of the month they usually leave.
-        LocalDate from = YearMonth.from(today).minusMonths(3).atDay(1);
-        LocalDate to = YearMonth.from(today).atDay(1).minusDays(1);
-        Map<String, BigDecimal> totals = new HashMap<>();
-        Map<String, Set<String>> monthsSeen = new HashMap<>();
-        Map<String, Integer> lastDay = new HashMap<>();
-        jdbc.query("""
-                SELECT category, booking_date, -amount AS out FROM bank_transaction
-                WHERE organization_id = ? AND deleted_at IS NULL AND status <> 'IGNORED' AND amount < 0
-                  AND category = ANY(?) AND booking_date BETWEEN ? AND ? ORDER BY booking_date
-                """, rs -> {
-            String c = rs.getString("category");
-            LocalDate d = rs.getDate("booking_date").toLocalDate();
-            totals.merge(c, rs.getBigDecimal("out"), BigDecimal::add);
-            monthsSeen.computeIfAbsent(c, k -> new HashSet<>()).add(YearMonth.from(d).toString());
-            lastDay.put(c, d.getDayOfMonth());
-        }, orgId, BankCategories.RECURRING_OUT.toArray(String[]::new), from, to);
-        List<BankDtos.CategoryTotal> recurringMonthly = new ArrayList<>();
-        for (Map.Entry<String, BigDecimal> e : totals.entrySet()) {
-            if (monthsSeen.get(e.getKey()).size() < 2) continue; // seen once: not a monthly cost
-            BigDecimal monthly = e.getValue().divide(BigDecimal.valueOf(monthsSeen.get(e.getKey()).size()), 2, RoundingMode.HALF_UP);
-            recurringMonthly.add(new BankDtos.CategoryTotal(e.getKey(), monthly));
-            int day = lastDay.get(e.getKey());
-            for (YearMonth m = YearMonth.from(today); !m.atDay(1).isAfter(end); m = m.plusMonths(1)) {
-                LocalDate d = m.atDay(Math.min(day, m.lengthOfMonth()));
-                if (d.isBefore(today) || d.isAfter(end)) continue;
-                items.add(new BankDtos.ForecastItem(d, "RECURRING_COST", e.getKey(), monthly.negate(), null));
-            }
-        }
+        List<BankDtos.ForecastItem> items = new ArrayList<>(openDocuments(orgId, today, end));
+        items.addAll(recurringInvoices(orgId, today, end));
+        RecurringCosts costs = recurringCosts(orgId, today, end, Set.of());
+        items.addAll(costs.items());
+        List<BankDtos.CategoryTotal> recurringMonthly = new ArrayList<>(costs.monthly());
         recurringMonthly.sort(Comparator.comparing(BankDtos.CategoryTotal::amount).reversed());
         items.sort(Comparator.comparing(BankDtos.ForecastItem::date));
 
@@ -200,7 +130,103 @@ public class CashService {
                 items.size() > 100 ? items.subList(0, 100) : items, recurringMonthly);
     }
 
-    static LocalDate next(LocalDate d, RecurringInvoice.Frequency f, int n) {
+    /** Costs that come back every month, guessed from bank lines: the items and the monthly amount per category. */
+    public record RecurringCosts(List<BankDtos.ForecastItem> items, List<BankDtos.CategoryTotal> monthly) {}
+
+    /**
+     * Open invoices and bills, on the date they are expected to be paid (planned payment date, due
+     * date, or 30 days after the invoice). Late ones count as today; those after {@code end} are left out.
+     */
+    public List<BankDtos.ForecastItem> openDocuments(UUID orgId, LocalDate today, LocalDate end) {
+        List<BankDtos.ForecastItem> items = new ArrayList<>();
+        jdbc.query("""
+                SELECT * FROM (
+                  SELECT i.id, i.type, i.invoice_number, COALESCE(pa.name, i.customer_name) AS partner,
+                         COALESCE(i.scheduled_payment_date, i.due_date, i.invoice_date + 30) AS expected,
+                         i.total - COALESCE((SELECT SUM(p.amount) FROM payment p WHERE p.invoice_id = i.id AND p.deleted_at IS NULL), 0) AS outstanding
+                  FROM invoice i LEFT JOIN partner pa ON pa.id = i.partner_id
+                  WHERE i.organization_id = ? AND i.deleted_at IS NULL AND i.total IS NOT NULL
+                    AND i.status IN ('SENT', 'PARTIALLY_PAID', 'OVERDUE')
+                ) x WHERE outstanding > 0
+                """, rs -> {
+            Date d = rs.getDate("expected");
+            LocalDate date = d == null ? today : d.toLocalDate();
+            if (date.isBefore(today)) date = today;
+            if (date.isAfter(end)) return;
+            boolean customer = "CUSTOMER".equals(rs.getString("type"));
+            String who = rs.getString("partner");
+            String label = (rs.getString("invoice_number") == null ? "" : rs.getString("invoice_number") + " ")
+                    + (who == null ? "" : who);
+            BigDecimal amount = rs.getBigDecimal("outstanding");
+            items.add(new BankDtos.ForecastItem(date, customer ? "RECEIVABLE" : "PAYABLE", label.trim(),
+                    customer ? amount : amount.negate(), rs.getObject("id", UUID.class)));
+        }, orgId);
+        return items;
+    }
+
+    /** Recurring invoices still to be issued: cash comes in after their payment terms. */
+    public List<BankDtos.ForecastItem> recurringInvoices(UUID orgId, LocalDate today, LocalDate end) {
+        List<BankDtos.ForecastItem> items = new ArrayList<>();
+        for (RecurringInvoice r : recurringRepository.findByOrganizationId(orgId, org.springframework.data.domain.Pageable.unpaged())) {
+            if (r.getStatus() != RecurringInvoice.Status.ACTIVE || r.getNextRunDate() == null) continue;
+            BigDecimal gross = InvoiceService.grossOfLines(r.getLines());
+            if (gross == null || gross.signum() <= 0) continue;
+            int terms = r.getPaymentTermsDays() == null ? 30 : r.getPaymentTermsDays();
+            LocalDate run = r.getNextRunDate();
+            for (int guard = 0; guard < 600 && !run.isAfter(end); guard++) {
+                if (r.getEndDate() != null && run.isAfter(r.getEndDate())) break;
+                LocalDate cash = run.plusDays(terms);
+                if (cash.isBefore(today)) cash = today;
+                if (!cash.isAfter(end)) {
+                    items.add(new BankDtos.ForecastItem(cash, "RECURRING_INVOICE", r.getName(), gross, null));
+                }
+                run = next(run, r.getFrequency(), r.getIntervalCount() == null ? 1 : Math.max(1, r.getIntervalCount()));
+            }
+        }
+        return items;
+    }
+
+    /**
+     * Costs that come back every month (salaries, CNSS, rent...): their average per month over the
+     * months they were seen in the last three full months (a company's first statements often cover
+     * only two), on the day of the month they usually leave. Categories in {@code skip} are left out:
+     * the cash plan has them from fixed charges.
+     */
+    public RecurringCosts recurringCosts(UUID orgId, LocalDate today, LocalDate end, Set<String> skip) {
+        List<BankDtos.ForecastItem> items = new ArrayList<>();
+        LocalDate from = YearMonth.from(today).minusMonths(3).atDay(1);
+        LocalDate to = YearMonth.from(today).atDay(1).minusDays(1);
+        Map<String, BigDecimal> totals = new HashMap<>();
+        Map<String, Set<String>> monthsSeen = new HashMap<>();
+        Map<String, Integer> lastDay = new HashMap<>();
+        jdbc.query("""
+                SELECT category, booking_date, -amount AS out FROM bank_transaction
+                WHERE organization_id = ? AND deleted_at IS NULL AND status <> 'IGNORED' AND amount < 0
+                  AND category = ANY(?) AND booking_date BETWEEN ? AND ? ORDER BY booking_date
+                """, rs -> {
+            String c = rs.getString("category");
+            if (skip.contains(c)) return;
+            LocalDate d = rs.getDate("booking_date").toLocalDate();
+            totals.merge(c, rs.getBigDecimal("out"), BigDecimal::add);
+            monthsSeen.computeIfAbsent(c, k -> new HashSet<>()).add(YearMonth.from(d).toString());
+            lastDay.put(c, d.getDayOfMonth());
+        }, orgId, BankCategories.RECURRING_OUT.toArray(String[]::new), from, to);
+        List<BankDtos.CategoryTotal> monthlyTotals = new ArrayList<>();
+        for (Map.Entry<String, BigDecimal> e : totals.entrySet()) {
+            if (monthsSeen.get(e.getKey()).size() < 2) continue; // seen once: not a monthly cost
+            BigDecimal monthly = e.getValue().divide(BigDecimal.valueOf(monthsSeen.get(e.getKey()).size()), 2, RoundingMode.HALF_UP);
+            monthlyTotals.add(new BankDtos.CategoryTotal(e.getKey(), monthly));
+            int day = lastDay.get(e.getKey());
+            for (YearMonth m = YearMonth.from(today); !m.atDay(1).isAfter(end); m = m.plusMonths(1)) {
+                LocalDate d = m.atDay(Math.min(day, m.lengthOfMonth()));
+                if (d.isBefore(today) || d.isAfter(end)) continue;
+                items.add(new BankDtos.ForecastItem(d, "RECURRING_COST", e.getKey(), monthly.negate(), null));
+            }
+        }
+        return new RecurringCosts(items, monthlyTotals);
+    }
+
+    public static LocalDate next(LocalDate d, RecurringInvoice.Frequency f, int n) {
         return switch (f) {
             case WEEKLY -> d.plusWeeks(n);
             case MONTHLY -> d.plusMonths(n);
