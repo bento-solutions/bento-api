@@ -98,7 +98,8 @@ class LedgerTest extends IntegrationTestBase {
         }
 
         JsonNode accounts = json(get("/ledger/accounts"), token, null, 200);
-        assertThat(accounts.size()).isEqualTo(71);
+        // The 71 of the chart, plus 4432, 4441 and 4452 that payroll runs post to.
+        assertThat(accounts.size()).isEqualTo(74);
         assertThat(accounts.get(0).get("code").asText()).isEqualTo("1111");
         JsonNode bank = null;
         JsonNode loan = null;
@@ -128,7 +129,7 @@ class LedgerTest extends IntegrationTestBase {
         json(get("/ledger/accounts"), token, null, 200);
         json(get("/ledger/cost-centers"), token, null, 200);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ledger_account WHERE organization_id = ?", Integer.class, orgId))
-                .isEqualTo(71);
+                .isEqualTo(74);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ledger_journal WHERE organization_id = ?", Integer.class, orgId))
                 .isEqualTo(6);
     }
