@@ -326,7 +326,9 @@ public class LedgerPostingSetupService {
         expenseCategories.sort((x, y) -> Integer.compare(order(com.bento.crm.expense.model.Expense.CATEGORIES, x.category()),
                 order(com.bento.crm.expense.model.Expense.CATEGORIES, y.category())));
         return new LedgerDtos.PostingSetup(partnerGroups, business, product, general, vat, banks, s.cashAccountId(),
-                codes.get(s.cashAccountId()), bankCategories, expenseCategories, s.startDate(), s.bankPostingMode());
+                codes.get(s.cashAccountId()), bankCategories, expenseCategories, s.startDate(), s.bankPostingMode(),
+                Boolean.TRUE.equals(jdbc.queryForObject(
+                        "SELECT EXISTS (SELECT 1 FROM payroll_run WHERE organization_id = ? AND deleted_at IS NULL)", Boolean.class, orgId)));
     }
 
     private static int order(List<String> known, String value) {

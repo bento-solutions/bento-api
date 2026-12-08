@@ -90,6 +90,8 @@ public class LedgerAutoPostingService {
     private static final BigDecimal DEFAULT_VAT = new BigDecimal("0.20");
     private static final BigDecimal HUNDRED = new BigDecimal("100");
     private static final Pattern TVA = Pattern.compile("\\btva\\b");
+    /** The IR withheld on salaries (impôt sur le revenu), in a tax payment's label. */
+    private static final Pattern IR = Pattern.compile("\\bir\\b|impots? sur le revenu|\\bigr\\b");
 
     /** What a document should have in the ledger. Lines carry signed amounts: debit positive. */
     record Draft(String journal, LocalDate date, String description, String label, List<PostingLine> lines) {}
@@ -827,12 +829,26 @@ public class LedgerAutoPostingService {
         if (category.equals("TAXES") && TVA.matcher(StatementText.norm(t.getDescription())).find()) {
             return postingSetup.accountByCode(orgId, "4456");
         }
+        // Once the payroll is recorded (its runs post 6171 and 6174), paying salaries and the CNSS clears what is owed.
+        if ((category.equals("SALARIES") || category.equals("SOCIAL_CHARGES")) && payrollActive(orgId)) {
+            return postingSetup.accountByCode(orgId, category.equals("SALARIES") ? "4432" : "4441");
+        }
+        // ... and paying the IR withheld on salaries clears 4452.
+        if (category.equals("TAXES") && IR.matcher(StatementText.norm(t.getDescription())).find() && payrollActive(orgId)) {
+            return postingSetup.accountByCode(orgId, "4452");
+        }
         UUID account = s.bankCategories().get(category);
         // An employee's expense report paid back by transfer clears what is owed to them.
         if (account == null && category.equals("EXPENSE_REIMBURSEMENT")) account = postingSetup.accountByCode(orgId, EMPLOYEE_PAYABLE);
         if (account == null) account = s.bankCategories().get("OTHER");
         if (account == null) account = postingSetup.accountByCode(orgId, "4497");
         return account;
+    }
+
+    /** Whether the organization records its payroll runs here (payroll_run, V51). */
+    public boolean payrollActive(UUID orgId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT EXISTS (SELECT 1 FROM payroll_run WHERE organization_id = ? AND deleted_at IS NULL)", Boolean.class, orgId));
     }
 
     /**

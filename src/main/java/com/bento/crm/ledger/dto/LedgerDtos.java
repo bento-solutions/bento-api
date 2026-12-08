@@ -146,7 +146,9 @@ public final class LedgerDtos {
                                List<GeneralSetupRow> generalSetup, List<VatSetupRow> vatSetup,
                                List<BankAccountRow> bankAccounts, UUID cashAccountId, String cashAccountCode,
                                List<CategoryRow> bankCategories, List<CategoryRow> expenseCategories,
-                               LocalDate startDate, String bankPostingMode) {}
+                               LocalDate startDate, String bankPostingMode,
+                               /** A payroll run exists: SALARIES and SOCIAL_CHARGES bank lines clear 4432 and 4441. */
+                               boolean payrollActive) {}
 
     public record PartnerGroup(UUID id, String code, String name, String side, UUID accountId, String accountCode,
                                @JsonProperty("isDefault") boolean isDefault) {}
