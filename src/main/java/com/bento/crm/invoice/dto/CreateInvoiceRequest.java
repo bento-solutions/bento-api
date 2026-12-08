@@ -67,4 +67,19 @@ public class CreateInvoiceRequest {
 
     /** True: deduct every open advance of the same deal or proposal and partner, in full. */
     private Boolean deductAdvances;
+
+    /**
+     * A supplier bill that comes back (V50). Null keeps what the bill has: older clients do not
+     * send it. A customer invoice cannot be one (recurring invoices are for those).
+     */
+    private Boolean fixedCharge;
+
+    /** WEEKLY, MONTHLY (default), QUARTERLY or YEARLY. */
+    private com.bento.crm.invoice.model.RecurringInvoice.Frequency fixedFrequency;
+
+    /** The last day the fixed charge is due; null: no end. */
+    private LocalDate fixedUntil;
+
+    /** What the charge is: RENT, UTILITIES, TELECOM, SOFTWARE, SALARIES, SOCIAL_CHARGES, LOAN, INSURANCE... */
+    private String fixedCategory;
 }

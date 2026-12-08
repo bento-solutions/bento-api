@@ -535,6 +535,36 @@ public class InvoiceService {
             }
             invoice.setSourceProposalId(request.getSourceProposalId());
         }
+        if (request.getFixedCharge() != null) {
+            setFixed(invoice, request.getFixedCharge(), request.getFixedFrequency(), request.getFixedUntil(),
+                    request.getFixedCategory());
+        }
+    }
+
+    /**
+     * Marks a supplier bill as a fixed charge (it comes back) or not. Allowed whatever the bill's
+     * status: it changes no amount and posts nothing.
+     */
+    @Transactional
+    public Invoice setFixedCharge(UUID id, com.bento.crm.cashplan.FixedCharges.Request r) {
+        Invoice invoice = getInvoice(id);
+        setFixed(invoice, Boolean.TRUE.equals(r.fixedCharge()), r.fixedFrequency(), r.fixedUntil(), r.fixedCategory());
+        return invoiceRepository.save(invoice);
+    }
+
+    private static void setFixed(Invoice invoice, boolean fixed, com.bento.crm.invoice.model.RecurringInvoice.Frequency frequency,
+                                 LocalDate until, String category) {
+        if (fixed && invoice.getType() != Invoice.InvoiceType.VENDOR) {
+            throw new IllegalArgumentException("Only a supplier bill can be a fixed charge: use a recurring invoice for a customer");
+        }
+        if (fixed && invoice.getKind() == Invoice.Kind.CREDIT_NOTE) {
+            throw new IllegalArgumentException("A credit note cannot be a fixed charge");
+        }
+        var v = com.bento.crm.cashplan.FixedCharges.of(fixed, frequency, until, category, invoice.getInvoiceDate());
+        invoice.setFixedCharge(v.fixedCharge());
+        invoice.setFixedFrequency(v.frequency());
+        invoice.setFixedUntil(v.until());
+        invoice.setFixedCategory(v.category());
     }
 
     @Transactional

@@ -120,6 +120,23 @@ public class Invoice extends BaseTenantEntity {
     @Builder.Default
     private List<Map<String, Object>> advanceDeductions = new ArrayList<>();
 
+    /** A supplier bill that comes back (rent, electricity, internet...): the cash plan repeats it (V50). */
+    @Column(nullable = false)
+    @Builder.Default
+    private boolean fixedCharge = false;
+
+    /** How often a fixed charge comes back; null when it is not one. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private RecurringInvoice.Frequency fixedFrequency;
+
+    /** The last day a fixed charge is due; null: no end. */
+    private LocalDate fixedUntil;
+
+    /** What the fixed charge is (RENT, UTILITIES, TELECOM...), so bank lines of that category are not counted twice. */
+    @Column(length = 60)
+    private String fixedCategory;
+
     public enum InvoiceType {
         CUSTOMER, VENDOR
     }

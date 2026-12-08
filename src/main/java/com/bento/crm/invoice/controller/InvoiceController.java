@@ -140,6 +140,15 @@ public class InvoiceController {
         return ResponseEntity.ok(InvoiceResponse.fromEntity(supplierBillService.schedulePayment(id, request.getScheduledPaymentDate())));
     }
 
+    @PatchMapping("/{id}/fixed-charge")
+    @PreAuthorize("hasAuthority('INVOICES_WRITE')")
+    @Operation(summary = "Mark a supplier bill as a fixed charge",
+            description = "A fixed charge comes back (rent, electricity, internet...): the cash plan repeats it at its frequency")
+    public ResponseEntity<InvoiceResponse> setFixedCharge(@PathVariable UUID id,
+                                                          @Valid @RequestBody com.bento.crm.cashplan.FixedCharges.Request request) {
+        return ResponseEntity.ok(dto(invoiceService.setFixedCharge(id, request)));
+    }
+
     @PostMapping
     @PreAuthorize("hasAuthority('INVOICES_CREATE')")
     @Operation(summary = "Create invoice", description = "Create a new invoice")

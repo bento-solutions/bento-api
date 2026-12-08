@@ -56,6 +56,11 @@ public class InvoiceResponse {
     private List<Map<String, Object>> advanceDeductions;
     /** VAT per code, net of the advance deductions; mentions filled by the controller. */
     private List<VatBreakdownRow> vatBreakdown;
+    /** A supplier bill that comes back, repeated by the cash plan (V50). */
+    private boolean fixedCharge;
+    private com.bento.crm.invoice.model.RecurringInvoice.Frequency fixedFrequency;
+    private LocalDate fixedUntil;
+    private String fixedCategory;
 
     @Data
     @NoArgsConstructor
@@ -109,6 +114,10 @@ public class InvoiceResponse {
                 .advanceDeductions(invoice.getAdvanceDeductions() == null || invoice.getAdvanceDeductions().isEmpty()
                         ? null : invoice.getAdvanceDeductions())
                 .vatBreakdown(com.bento.crm.invoice.service.InvoiceVat.breakdown(invoice, java.util.Map.of()))
+                .fixedCharge(invoice.isFixedCharge())
+                .fixedFrequency(invoice.getFixedFrequency())
+                .fixedUntil(invoice.getFixedUntil())
+                .fixedCategory(invoice.getFixedCategory())
                 .createdBy(invoice.getCreatedBy())
                 .updatedBy(invoice.getUpdatedBy())
                 .createdAt(invoice.getCreatedAt())

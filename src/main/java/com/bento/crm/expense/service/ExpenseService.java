@@ -180,6 +180,32 @@ public class ExpenseService {
         e.setCustomerId(r.customerId());
         // Null with a VAT amount posts as TVA20, as before phase 3.
         e.setVatCode(postingSetup.vatCode(e.getOrganizationId(), r.vatCode()));
+        // A request without fixedCharge keeps what the expense has (older clients do not send it).
+        if (r.fixedCharge() != null) {
+            setFixed(e, com.bento.crm.cashplan.FixedCharges.of(r.fixedCharge(), r.fixedFrequency(), r.fixedUntil(), null,
+                    e.getExpenseDate()));
+        } else if (e.isFixedCharge()) {
+            setFixed(e, com.bento.crm.cashplan.FixedCharges.of(true, e.getFixedFrequency(), e.getFixedUntil(), null,
+                    e.getExpenseDate()));
+        }
+    }
+
+    /**
+     * Marks an expense as a fixed charge or not. Allowed on any expense, a line of an expense report
+     * included: it changes no amount and posts nothing.
+     */
+    @Transactional
+    public Expense setFixedCharge(UUID id, com.bento.crm.cashplan.FixedCharges.Request r) {
+        Expense e = get(id);
+        setFixed(e, com.bento.crm.cashplan.FixedCharges.of(Boolean.TRUE.equals(r.fixedCharge()), r.fixedFrequency(),
+                r.fixedUntil(), null, e.getExpenseDate()));
+        return repository.save(e);
+    }
+
+    private static void setFixed(Expense e, com.bento.crm.cashplan.FixedCharges.Values v) {
+        e.setFixedCharge(v.fixedCharge());
+        e.setFixedFrequency(v.frequency());
+        e.setFixedUntil(v.until());
     }
 
     /** Whether a live row of this tenant table exists (table is a constant, never input). */

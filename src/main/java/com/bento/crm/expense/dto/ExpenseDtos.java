@@ -1,6 +1,7 @@
 package com.bento.crm.expense.dto;
 
 import com.bento.crm.expense.model.Expense;
+import com.bento.crm.invoice.model.RecurringInvoice;
 import com.bento.crm.payment.model.Payment;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -24,7 +25,8 @@ public final class ExpenseDtos {
                                  @PositiveOrZero BigDecimal vatAmount, @NotNull Payment.Method paymentMethod,
                                  UUID vendorPartnerId, @Size(max = 255) String vendorName,
                                  @Size(max = 100) String reference, UUID costCenterId, @Size(max = 20) String vatCode,
-                                 UUID missionId, UUID dealId, UUID customerId) {
+                                 UUID missionId, UUID dealId, UUID customerId,
+                                 Boolean fixedCharge, RecurringInvoice.Frequency fixedFrequency, LocalDate fixedUntil) {
 
         public ExpenseRequest(LocalDate expenseDate, String category, String description, BigDecimal amount,
                               BigDecimal vatAmount, Payment.Method paymentMethod, UUID vendorPartnerId,
@@ -32,7 +34,17 @@ public final class ExpenseDtos {
             this(expenseDate, category, description, amount, vatAmount, paymentMethod, vendorPartnerId, vendorName,
                     reference, costCenterId, vatCode, null, null, null);
         }
+
+        /** Without the fixed-charge fields: a save that leaves them out keeps what the expense has. */
+        public ExpenseRequest(LocalDate expenseDate, String category, String description, BigDecimal amount,
+                              BigDecimal vatAmount, Payment.Method paymentMethod, UUID vendorPartnerId,
+                              String vendorName, String reference, UUID costCenterId, String vatCode,
+                              UUID missionId, UUID dealId, UUID customerId) {
+            this(expenseDate, category, description, amount, vatAmount, paymentMethod, vendorPartnerId, vendorName,
+                    reference, costCenterId, vatCode, missionId, dealId, customerId, null, null, null);
+        }
     }
+
 
     /**
      * Display names of the cost centers (code), missions, deals (title) and partners an expense refers to.
@@ -66,7 +78,8 @@ public final class ExpenseDtos {
                                   UUID createdBy, Instant createdAt, String vatCode, UUID expenseReportId,
                                   String expenseReportNumber, String expenseReportStatus, String costCenterCode,
                                   UUID missionId, String missionName, UUID dealId, String dealName, UUID customerId,
-                                  String customerName, UUID vendorId, String vendorPartnerName) {
+                                  String customerName, UUID vendorId, String vendorPartnerName,
+                                  boolean fixedCharge, RecurringInvoice.Frequency fixedFrequency, LocalDate fixedUntil) {
         public static ExpenseResponse of(Expense e) {
             return of(e, null, null, Names.NONE);
         }
@@ -77,7 +90,8 @@ public final class ExpenseDtos {
                     e.getCostCenterId(), e.getCreatedBy(), e.getCreatedAt(), e.getVatCode(), e.getExpenseReportId(),
                     reportNumber, reportStatus, n.costCenterCode(e.getCostCenterId()), e.getMissionId(),
                     n.mission(e.getMissionId()), e.getDealId(), n.deal(e.getDealId()), e.getCustomerId(),
-                    n.partner(e.getCustomerId()), e.getVendorPartnerId(), n.partner(e.getVendorPartnerId()));
+                    n.partner(e.getCustomerId()), e.getVendorPartnerId(), n.partner(e.getVendorPartnerId()),
+                    e.isFixedCharge(), e.getFixedFrequency(), e.getFixedUntil());
         }
     }
 

@@ -73,4 +73,16 @@ public class Expense extends BaseTenantEntity {
     /** The expense report this expense is a line of; such an expense never posts on its own. */
     @Column(columnDefinition = "uuid")
     private UUID expenseReportId;
+
+    /** A charge that comes back (rent, electricity, internet...): the cash plan repeats it (V50). */
+    @Column(nullable = false)
+    private boolean fixedCharge;
+
+    /** How often a fixed charge comes back; null when it is not one. */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 20)
+    private com.bento.crm.invoice.model.RecurringInvoice.Frequency fixedFrequency;
+
+    /** The last day a fixed charge is due; null: no end. */
+    private LocalDate fixedUntil;
 }
