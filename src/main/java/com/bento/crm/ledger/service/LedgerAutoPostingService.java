@@ -845,7 +845,7 @@ public class LedgerAutoPostingService {
         return account;
     }
 
-    /** Whether the organization records its payroll runs here (payroll_run, V51). */
+    /** Whether the organization records its payroll runs here (payroll_run, V54). */
     public boolean payrollActive(UUID orgId) {
         return Boolean.TRUE.equals(jdbc.queryForObject(
                 "SELECT EXISTS (SELECT 1 FROM payroll_run WHERE organization_id = ? AND deleted_at IS NULL)", Boolean.class, orgId));

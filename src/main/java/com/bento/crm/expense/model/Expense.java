@@ -74,7 +74,7 @@ public class Expense extends BaseTenantEntity {
     @Column(columnDefinition = "uuid")
     private UUID expenseReportId;
 
-    /** A charge that comes back (rent, electricity, internet...): the cash plan repeats it (V50). */
+    /** A charge that comes back (rent, electricity, internet...): the cash plan repeats it (V53). */
     @Column(nullable = false)
     private boolean fixedCharge;
 

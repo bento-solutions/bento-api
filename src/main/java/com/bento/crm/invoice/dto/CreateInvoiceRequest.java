@@ -69,7 +69,7 @@ public class CreateInvoiceRequest {
     private Boolean deductAdvances;
 
     /**
-     * A supplier bill that comes back (V50). Null keeps what the bill has: older clients do not
+     * A supplier bill that comes back (V53). Null keeps what the bill has: older clients do not
      * send it. A customer invoice cannot be one (recurring invoices are for those).
      */
     private Boolean fixedCharge;

@@ -8,7 +8,7 @@ import java.time.LocalDate;
 import java.util.Locale;
 
 /**
- * Fixed charges (V50): an expense or a supplier bill marked as coming back (rent, electricity,
+ * Fixed charges (V53): an expense or a supplier bill marked as coming back (rent, electricity,
  * internet, salaries...). The cash plan repeats the latest one of each series at its frequency.
  */
 public final class FixedCharges {

@@ -120,7 +120,7 @@ public class Invoice extends BaseTenantEntity {
     @Builder.Default
     private List<Map<String, Object>> advanceDeductions = new ArrayList<>();
 
-    /** A supplier bill that comes back (rent, electricity, internet...): the cash plan repeats it (V50). */
+    /** A supplier bill that comes back (rent, electricity, internet...): the cash plan repeats it (V53). */
     @Column(nullable = false)
     @Builder.Default
     private boolean fixedCharge = false;

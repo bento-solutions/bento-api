@@ -56,7 +56,7 @@ public class InvoiceResponse {
     private List<Map<String, Object>> advanceDeductions;
     /** VAT per code, net of the advance deductions; mentions filled by the controller. */
     private List<VatBreakdownRow> vatBreakdown;
-    /** A supplier bill that comes back, repeated by the cash plan (V50). */
+    /** A supplier bill that comes back, repeated by the cash plan (V53). */
     private boolean fixedCharge;
     private com.bento.crm.invoice.model.RecurringInvoice.Frequency fixedFrequency;
     private LocalDate fixedUntil;
