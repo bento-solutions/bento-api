@@ -265,9 +265,11 @@ public class BentoBusinessTools {
     @McpTool(name = "invoices_create_vendor_bill",
             description = "Book a vendor (supplier) bill, posted to the ledger. The supplier is the given partnerId, or "
                     + "found by ICE then name, or created. A bill number already booked for that supplier is refused. "
-                    + "To keep the original PDF: upload it first (POST /api/v1/files, ownerEntityType=PARTNER) and pass "
-                    + "its fileId; it is attached to the bill and the supplier. Show the person the supplier, number, "
-                    + "date and HT/TVA/TTC and get their yes before calling.",
+                    + "Read the bill only from a document the person attached in the conversation, never from files on "
+                    + "their computer, and never upload files yourself: after booking, tell the person the bill's number "
+                    + "and supplier so they attach the original in Bento. Pass fileId only for a file the person already "
+                    + "uploaded to Bento. Show the person the supplier, number, date and HT/TVA/TTC and get their yes "
+                    + "before calling.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
     public InvoiceSummary createVendorBill(
             McpTransportContext context,
@@ -284,7 +286,7 @@ public class BentoBusinessTools {
             @McpToolParam(description = "Total including VAT (TTC)") BigDecimal total,
             @McpToolParam(required = false, description = "Lines, if you read them: description, quantity, unitPrice, vatRatePercent")
             List<LineInput> lines,
-            @McpToolParam(required = false, description = "Id of the uploaded original to attach") String fileId) {
+            @McpToolParam(required = false, description = "Id of an original the person already uploaded to Bento") String fileId) {
         ApiTokenPrincipal caller = McpCaller.require(context, "invoices:write");
         if (invoiceNumber == null || invoiceNumber.isBlank()) {
             throw new McpCaller.McpToolException("The supplier's bill number is required");
@@ -326,12 +328,12 @@ public class BentoBusinessTools {
     }
 
     @McpTool(name = "files_attach",
-            description = "Attach an uploaded file (POST /api/v1/files) to an invoice, a vendor bill or a partner. "
-                    + "On an invoice or bill it is also linked to that partner.",
+            description = "Attach a file already in Bento (uploaded by the person) to an invoice, a vendor bill or a "
+                    + "partner. On an invoice or bill it is also linked to that partner.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = true,
                     openWorldHint = false))
     public FileSummary attachFile(McpTransportContext context,
-                                  @McpToolParam(description = "File id from the upload") String fileId,
+                                  @McpToolParam(description = "Id of a file already in Bento") String fileId,
                                   @McpToolParam(description = "INVOICE (invoices and bills) or PARTNER") String recordType,
                                   @McpToolParam(description = "The invoice, bill or partner id") String recordId) {
         ApiTokenPrincipal caller = McpCaller.require(context, "files:write");
