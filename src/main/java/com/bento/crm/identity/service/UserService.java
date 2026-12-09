@@ -40,17 +40,20 @@ public class UserService {
         AppUser user = userRepository.findByOrganizationIdAndId(orgId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
+        UserRole newRole = request.getRole() != null ? UserRole.valueOf(request.getRole()) : null;
+        // Check before changing anything: a change made first is flushed by the lock query, which
+        // would lock this admin's row ahead of the others and let two self-demotions deadlock.
+        if (newRole != null && newRole != UserRole.ADMIN) {
+            ensureAnotherActiveAdminRemains(user);
+        }
+
         user.setDisplayName(request.getDisplayName());
         user.setPhone(request.getPhone());
         user.setJobTitle(request.getJobTitle());
         if (request.getLanguage() != null) {
             user.setLanguage(request.getLanguage());
         }
-        if (request.getRole() != null) {
-            UserRole newRole = UserRole.valueOf(request.getRole());
-            if (newRole != UserRole.ADMIN) {
-                ensureAnotherActiveAdminRemains(user);
-            }
+        if (newRole != null) {
             user.setRole(newRole);
         }
         user.setTeamId(request.getTeamId() != null && !request.getTeamId().isBlank() ? UUID.fromString(request.getTeamId()) : null);
