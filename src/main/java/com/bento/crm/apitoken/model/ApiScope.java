@@ -18,8 +18,30 @@ public enum ApiScope {
     WHATSAPP_DRAFT("whatsapp:draft", Set.of(Permission.WHATSAPP_DRAFT)),
     /** Queue messages for sending directly (still paced and capped). */
     WHATSAPP_SEND("whatsapp:send", Set.of(Permission.WHATSAPP_SEND, Permission.WHATSAPP_DRAFT)),
-    /** Look up partners (leads, customers). */
-    PARTNERS_READ("partners:read", Set.of(Permission.PARTNERS_READ));
+    /** Look up partners (leads, customers, vendors). */
+    PARTNERS_READ("partners:read", Set.of(Permission.PARTNERS_READ)),
+    /** Create and edit partners, vendors included. Never delete. */
+    PARTNERS_WRITE("partners:write", Set.of(Permission.PARTNERS_READ, Permission.PARTNERS_CREATE, Permission.PARTNERS_WRITE)),
+    /** Read customer invoices and vendor bills, and what is still owed on them. */
+    INVOICES_READ("invoices:read", Set.of(Permission.INVOICES_READ)),
+    /** Create customer invoices and vendor bills. Never delete. */
+    INVOICES_WRITE("invoices:write", Set.of(Permission.INVOICES_READ, Permission.INVOICES_CREATE, Permission.INVOICES_WRITE)),
+    /** List and download files attached to records. */
+    FILES_READ("files:read", Set.of(Permission.FILES_READ)),
+    /** Upload files and attach them to records. */
+    FILES_WRITE("files:write", Set.of(Permission.FILES_WRITE)),
+    /** Read tasks. */
+    TASKS_READ("tasks:read", Set.of(Permission.TASKS_READ)),
+    /** Create and update tasks. Never delete. */
+    TASKS_WRITE("tasks:write", Set.of(Permission.TASKS_READ, Permission.TASKS_CREATE, Permission.TASKS_WRITE)),
+    /** Read employees and payroll runs, and compute a month's payroll without saving it. */
+    PAYROLL_READ("payroll:read", Set.of(Permission.LEDGER_READ)),
+    /** Save payroll runs (each posts its ledger entry) and edit employees. Never delete. */
+    PAYROLL_WRITE("payroll:write", Set.of(Permission.LEDGER_READ, Permission.LEDGER_WRITE)),
+    /** Read the ledger: trial balance, general ledger, partner balances, financial statements, VAT totals. */
+    LEDGER_READ("ledger:read", Set.of(Permission.LEDGER_READ)),
+    /** Read the cash plan: cash today and the weeks ahead. */
+    CASHPLAN_READ("cashplan:read", Set.of(Permission.PAYMENTS_READ));
 
     private final String value;
     private final Set<Permission> permissions;

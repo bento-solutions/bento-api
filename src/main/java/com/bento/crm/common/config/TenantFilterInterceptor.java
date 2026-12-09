@@ -138,7 +138,7 @@ public class TenantFilterInterceptor extends OncePerRequestFilter {
                     reject(response, HttpServletResponse.SC_UNAUTHORIZED, "Invalid, expired or revoked API token");
                     return;
                 }
-                if (!ApiTokenPaths.allows(request.getMethod(), pathWithinApplication(request))) {
+                if (!ApiTokenPaths.allows(request.getMethod(), pathWithinApplication(request), principal.scopes())) {
                     reject(response, HttpServletResponse.SC_FORBIDDEN, "API tokens cannot access this endpoint");
                     return;
                 }

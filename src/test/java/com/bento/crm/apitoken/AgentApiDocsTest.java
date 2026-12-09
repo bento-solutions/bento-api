@@ -42,9 +42,9 @@ class AgentApiDocsTest extends IntegrationTestBase {
                 "/partners/{id}",
                 "/api-tokens/me");
 
-        // Operations a token is refused (approving drafts, writing partners) must not be advertised.
-        assertThat(paths.get("/partners").keySet()).containsExactly("get");
-        assertThat(paths.get("/partners/{id}").keySet()).containsExactly("get");
+        // Operations no token may call (approving drafts, deleting partners) must not be advertised.
+        assertThat(paths.get("/partners").keySet()).containsExactlyInAnyOrder("get", "post");
+        assertThat(paths.get("/partners/{id}").keySet()).containsExactlyInAnyOrder("get", "patch");
         assertThat(paths.get("/whatsapp/messages/{id}").keySet()).containsExactlyInAnyOrder("get", "delete");
         assertThat(paths.get("/whatsapp/messages")).containsOnlyKeys("post");
     }

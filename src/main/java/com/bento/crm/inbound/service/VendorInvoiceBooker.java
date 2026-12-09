@@ -117,6 +117,15 @@ public class VendorInvoiceBooker {
 
     /** Books the invoice and returns it. The caller has checked the fields. */
     public Invoice book(UUID orgId, InboundDocument doc, Fields f) {
+        return book(orgId, doc.getFileId(), f);
+    }
+
+    /**
+     * Books a vendor bill from fields a person (or an agent acting for one) gives: finds the
+     * supplier by ICE then name, or creates it; refuses a number already booked for that supplier;
+     * and, when {@code fileId} is given, attaches that file to the bill and the supplier.
+     */
+    public Invoice book(UUID orgId, UUID fileId, Fields f) {
         if (f.total() == null || f.total().signum() <= 0) {
             throw new IllegalArgumentException("The total is required");
         }
@@ -162,7 +171,10 @@ public class VendorInvoiceBooker {
         r.setLines(lines(f.lines()));
         Invoice invoice = invoiceService.createInvoice(orgId, r);
 
-        fileRepository.findById(doc.getFileId()).ifPresent(file -> {
+        if (fileId == null) {
+            return invoice;
+        }
+        fileRepository.findById(fileId).filter(file -> orgId.equals(file.getOrganizationId())).ifPresent(file -> {
             file.setOwnerEntityType("INVOICE");
             file.setOwnerEntityId(invoice.getId());
             file.setPartnerId(partnerId);
@@ -171,7 +183,7 @@ public class VendorInvoiceBooker {
         return invoice;
     }
 
-    Optional<UUID> matchSupplier(UUID orgId, String ice, String name) {
+    public Optional<UUID> matchSupplier(UUID orgId, String ice, String name) {
         String iceDigits = digits(ice);
         if (iceDigits != null && iceDigits.length() >= 9) {
             List<UUID> byIce = jdbc.queryForList("SELECT p.id FROM partner p JOIN customer_card c ON c.partner_id = p.id"
