@@ -59,10 +59,11 @@ public interface AppUserRepository extends JpaRepository<AppUser, UUID> {
     /**
      * The Organization's active admins, locked until the transaction ends. Postgres re-checks the
      * condition after waiting on a lock, so an admin demoted by a transaction that committed in the
-     * meantime is no longer returned.
+     * meantime is no longer returned. Rows are locked in id order, so two callers can't each hold
+     * one admin and wait for the other's.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT u FROM AppUser u WHERE u.organizationId = :organizationId AND u.role = 'ADMIN' AND u.isActive = true")
+    @Query("SELECT u FROM AppUser u WHERE u.organizationId = :organizationId AND u.role = 'ADMIN' AND u.isActive = true ORDER BY u.id")
     List<AppUser> lockActiveAdmins(@Param("organizationId") UUID organizationId);
 
     @Query("SELECT u FROM AppUser u WHERE u.organizationId = :organizationId")
