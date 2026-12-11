@@ -234,6 +234,20 @@ app:
     document-model: ${AI_DOCUMENT_MODEL:claude-opus-5-5}
     assistant-model: ${AI_ASSISTANT_MODEL:claude-opus-5-5}
     auto-book-confidence: ${AI_AUTO_BOOK_CONFIDENCE:0.85}
+    # The voice assistant (free-form requests from the voice bar): any model behind the OpenAI
+    # chat-completions format. Empty key: it stays off and the voice bar keeps its own commands.
+    # Prices: US dollars per million tokens at the list (peak) rate, used to count spend against
+    # each organization's monthly budget.
+    voice:
+      base-url: ${VOICE_AI_BASE_URL:https://api.deepseek.com}
+      api-key: ${DEEPSEEK_API_KEY:}
+      model: ${VOICE_AI_MODEL:deepseek-v4-pro}
+      reasoning-effort: ${VOICE_AI_REASONING_EFFORT:low}
+      price-input-miss: ${VOICE_AI_PRICE_INPUT:1.32}
+      price-input-hit: ${VOICE_AI_PRICE_CACHED_INPUT:0.044}
+      price-output: ${VOICE_AI_PRICE_OUTPUT:3.96}
+      off-peak-factor: ${VOICE_AI_OFF_PEAK_FACTOR:0.5}
+      peak-hours-utc: ${VOICE_AI_PEAK_HOURS_UTC:01-04,06-10}
   lead-intake:
     # POST /public/leads lets our own websites file a visitor who asked to be contacted. The
     # site's server sends the secret in the X-Lead-Intake-Secret header; the leads land in this

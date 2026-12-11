@@ -1,0 +1,117 @@
+package com.bento.crm.assistant.voice;
+
+import com.bento.crm.common.context.TenantContext;
+import com.bento.crm.common.security.CurrentUser;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * The voice assistant for signed-in users ({@code /assistant/voice}): ask, confirm a proposed
+ * change, cancel, and see whether it is available to me. Admins choose who may use it and set
+ * the organization's monthly budget, and see this month's usage.
+ */
+@RestController
+@RequestMapping("/assistant/voice")
+@Tag(name = "Voice assistant")
+public class VoiceAssistantController {
+
+    private final VoiceAssistantService assistant;
+    private final VoiceAssistantStore store;
+    private final VoiceModel model;
+
+    public VoiceAssistantController(VoiceAssistantService assistant, VoiceAssistantStore store, VoiceModel model) {
+        this.assistant = assistant;
+        this.store = store;
+        this.model = model;
+    }
+
+    public record ConversationRequest(String conversationId) {
+    }
+
+    public record SettingsRequest(Boolean enabled, BigDecimal monthlyBudgetUsd, List<UUID> userIds) {
+    }
+
+    /** Whether the voice assistant answers me, and why not when it does not. */
+    @GetMapping("/status")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> status() {
+        return Map.of("access", assistant.access(caller()).name());
+    }
+
+    @PostMapping(value = "/ask", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public SseEmitter ask(@RequestBody VoiceAssistantService.AskRequest request) {
+        return assistant.ask(caller(), request);
+    }
+
+    @PostMapping(value = "/confirm", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public SseEmitter confirm(@RequestBody ConversationRequest request) {
+        return assistant.confirm(caller(), request.conversationId());
+    }
+
+    @PostMapping("/cancel")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> cancel(@RequestBody ConversationRequest request) {
+        assistant.cancel(caller(), request.conversationId());
+        return Map.of("cancelled", true);
+    }
+
+    @GetMapping("/settings")
+    @PreAuthorize("hasAuthority('ADMIN_ACCESS')")
+    public Map<String, Object> settings() {
+        UUID org = TenantContext.getCurrentOrganizationId();
+        VoiceAssistantStore.Settings s = store.settings(org);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("configured", model.configured());
+        out.put("model", model.modelName());
+        out.put("enabled", s.enabled());
+        out.put("monthlyBudgetUsd", s.monthlyBudgetUsd());
+        out.put("userIds", s.userIds());
+        out.put("spentThisMonthUsd", store.spentThisMonth(org));
+        out.put("usageByUser", store.usageByUserThisMonth(org));
+        return out;
+    }
+
+    @PutMapping("/settings")
+    @PreAuthorize("hasAuthority('ADMIN_ACCESS')")
+    public Map<String, Object> saveSettings(@RequestBody SettingsRequest request) {
+        UUID org = TenantContext.getCurrentOrganizationId();
+        VoiceAssistantStore.Settings current = store.settings(org);
+        BigDecimal budget = request.monthlyBudgetUsd() == null ? current.monthlyBudgetUsd() : request.monthlyBudgetUsd();
+        if (budget.signum() < 0 || budget.compareTo(new BigDecimal("10000")) > 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The monthly budget must be between 0 and 10000 USD");
+        }
+        Set<UUID> users = request.userIds() == null ? current.userIds() : new LinkedHashSet<>(request.userIds());
+        boolean enabled = request.enabled() == null ? current.enabled() : request.enabled();
+        store.save(org, new VoiceAssistantStore.Settings(enabled, budget, users), CurrentUser.idOrNull());
+        return settings();
+    }
+
+    private static VoiceAssistantService.Caller caller() {
+        UUID user = CurrentUser.idOrNull();
+        UUID org = TenantContext.getCurrentOrganizationId();
+        if (user == null || org == null) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in to use the voice assistant");
+        }
+        return new VoiceAssistantService.Caller(org, user, CurrentUser.authorities());
+    }
+}

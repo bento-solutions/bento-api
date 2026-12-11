@@ -252,6 +252,26 @@ public class GlobalExceptionHandler {
         return new ResponseEntity<>(apiError, HttpStatus.PAYLOAD_TOO_LARGE);
     }
 
+    /** An endpoint chose its own status and message (402 budget used up, 409 already confirmed…): kept as is. */
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<ApiError> handleResponseStatusException(
+            org.springframework.web.server.ResponseStatusException ex,
+            WebRequest request) {
+        HttpStatus status = HttpStatus.resolve(ex.getStatusCode().value());
+        if (status == null) {
+            status = HttpStatus.INTERNAL_SERVER_ERROR;
+        }
+        ApiError apiError = ApiError.builder()
+                .type("https://api.example.com/errors/" + status.name().toLowerCase().replace('_', '-'))
+                .title(status.getReasonPhrase())
+                .status(status.value())
+                .detail(ex.getReason() != null ? ex.getReason() : status.getReasonPhrase())
+                .instance(request.getDescription(false).replace("uri=", ""))
+                .timestamp(Instant.now())
+                .build();
+        return new ResponseEntity<>(apiError, status);
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     public ResponseEntity<ApiError> handleAccessDeniedException(
             AccessDeniedException ex,

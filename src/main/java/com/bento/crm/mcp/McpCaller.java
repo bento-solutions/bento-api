@@ -9,7 +9,8 @@ import java.util.Arrays;
 /** Resolves and checks the API token behind an MCP tool call. */
 public final class McpCaller {
 
-    static final String CONTEXT_KEY = "bento.apiTokenPrincipal";
+    /** Key of the caller in the MCP transport context (also used by the voice assistant). */
+    public static final String CONTEXT_KEY = "bento.apiTokenPrincipal";
 
     private McpCaller() {
     }
