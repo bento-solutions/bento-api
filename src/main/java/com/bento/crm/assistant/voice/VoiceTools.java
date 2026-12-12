@@ -2,6 +2,10 @@ package com.bento.crm.assistant.voice;
 
 import com.bento.crm.apitoken.security.ApiTokenPrincipal;
 import com.bento.crm.mcp.BentoBankTools;
+import com.bento.crm.mcp.BentoLedgerTools;
+import com.bento.crm.mcp.BentoPurchaseTools;
+import com.bento.crm.mcp.BentoSalesTools;
+import com.bento.crm.mcp.BentoWorkTools;
 import com.bento.crm.mcp.BentoBusinessTools;
 import com.bento.crm.mcp.BentoMcpTools;
 import com.bento.crm.mcp.McpCaller;
@@ -51,7 +55,8 @@ public class VoiceTools {
             "ledger_trial_balance", "ledger_vat_summary", "cash_plan",
             "whatsapp_account_status", "whatsapp_list_conversations", "whatsapp_get_conversation",
             "whatsapp_get_message_status",
-            "bank_list_accounts", "bank_read_statement", "bank_unmatched_lines");
+            "bank_list_accounts", "bank_read_statement", "bank_unmatched_lines",
+            "quotes_list", "delivery_notes_list", "expenses_list", "purchase_orders_list", "products_list", "ledger_income_statement", "ledger_balance_sheet", "cash_list", "assets_list", "tax_deadlines", "bank_search_lines", "deals_list", "missions_list", "tickets_list", "checklists_list", "drive_search", "automation_list");
 
     /** Tools that change data: available only after the person confirmed a proposal naming them. */
     public static final Set<String> WRITE = Set.of(
@@ -59,7 +64,8 @@ public class VoiceTools {
             "invoices_create_customer_invoice", "invoices_create_vendor_bill",
             "files_attach", "tasks_create", "tasks_update", "payroll_save_run",
             "whatsapp_send_message", "whatsapp_cancel_message",
-            "bank_import_statement", "bank_match_lines");
+            "bank_import_statement", "bank_match_lines",
+            "quotes_create", "invoices_create_advance", "invoices_from_quote", "invoices_issue", "invoices_create_credit_note", "invoices_send_reminders", "invoices_create_recurring", "delivery_notes_create", "payments_record_received", "payments_record_to_supplier", "expenses_create", "expense_reports_create", "purchase_orders_create", "products_create", "products_update", "ledger_post_entry", "cash_record_entry", "assets_create", "assets_post_depreciation", "bank_ignore_line", "bank_unmatch_line", "bank_set_category", "deals_create", "deals_update", "deals_log_activity", "missions_create", "missions_update", "tickets_create", "tickets_reply", "tickets_close", "checklists_create", "checklists_check_item", "drive_create_folder", "drive_move_file", "automation_create", "automation_set_enabled");
 
     /** Shown in the voice bar while a tool runs. */
     static final Map<String, String> LABELS = Map.ofEntries(
@@ -88,7 +94,60 @@ public class VoiceTools {
             Map.entry("bank_read_statement", "Reading the statement"),
             Map.entry("bank_unmatched_lines", "Finding what each line pays"),
             Map.entry("bank_import_statement", "Importing the statement"),
-            Map.entry("bank_match_lines", "Matching the lines"));
+            Map.entry("bank_match_lines", "Matching the lines"),
+            Map.entry("quotes_list", "Looking up quotes"),
+            Map.entry("delivery_notes_list", "Looking up delivery notes"),
+            Map.entry("expenses_list", "Looking up expenses"),
+            Map.entry("purchase_orders_list", "Looking up purchase orders"),
+            Map.entry("products_list", "Looking up products"),
+            Map.entry("ledger_income_statement", "Reading the income statement"),
+            Map.entry("ledger_balance_sheet", "Reading the balance sheet"),
+            Map.entry("cash_list", "Checking the cash register"),
+            Map.entry("assets_list", "Listing fixed assets"),
+            Map.entry("tax_deadlines", "Checking tax deadlines"),
+            Map.entry("bank_search_lines", "Searching bank lines"),
+            Map.entry("deals_list", "Looking up deals"),
+            Map.entry("missions_list", "Looking up missions"),
+            Map.entry("tickets_list", "Looking up tickets"),
+            Map.entry("checklists_list", "Looking up checklists"),
+            Map.entry("drive_search", "Searching the drive"),
+            Map.entry("automation_list", "Looking up automations"),
+            Map.entry("quotes_create", "Creating the quote"),
+            Map.entry("invoices_create_advance", "Creating the advance invoice"),
+            Map.entry("invoices_from_quote", "Invoicing the quote"),
+            Map.entry("invoices_issue", "Issuing the invoice"),
+            Map.entry("invoices_create_credit_note", "Issuing the credit note"),
+            Map.entry("invoices_send_reminders", "Sending payment reminders"),
+            Map.entry("invoices_create_recurring", "Setting up the recurring invoice"),
+            Map.entry("delivery_notes_create", "Creating the delivery note"),
+            Map.entry("payments_record_received", "Recording the payment received"),
+            Map.entry("payments_record_to_supplier", "Recording the payment to the supplier"),
+            Map.entry("expenses_create", "Recording the expense"),
+            Map.entry("expense_reports_create", "Creating the expense report"),
+            Map.entry("purchase_orders_create", "Creating the purchase order"),
+            Map.entry("products_create", "Adding the product"),
+            Map.entry("products_update", "Updating the product"),
+            Map.entry("ledger_post_entry", "Posting the journal entry"),
+            Map.entry("cash_record_entry", "Recording the cash movement"),
+            Map.entry("assets_create", "Adding the fixed asset"),
+            Map.entry("assets_post_depreciation", "Posting depreciation"),
+            Map.entry("bank_ignore_line", "Ignoring the bank line"),
+            Map.entry("bank_unmatch_line", "Unmatching the bank line"),
+            Map.entry("bank_set_category", "Setting the bank line's category"),
+            Map.entry("deals_create", "Creating the deal"),
+            Map.entry("deals_update", "Moving the deal"),
+            Map.entry("deals_log_activity", "Logging the activity"),
+            Map.entry("missions_create", "Creating the mission"),
+            Map.entry("missions_update", "Updating the mission"),
+            Map.entry("tickets_create", "Opening the ticket"),
+            Map.entry("tickets_reply", "Replying to the ticket"),
+            Map.entry("tickets_close", "Closing the ticket"),
+            Map.entry("checklists_create", "Creating the checklist"),
+            Map.entry("checklists_check_item", "Ticking off the document"),
+            Map.entry("drive_create_folder", "Creating the folder"),
+            Map.entry("drive_move_file", "Moving the file"),
+            Map.entry("automation_create", "Creating the automation"),
+            Map.entry("automation_set_enabled", "Switching the automation on/off"));
 
     /** A tool's answer longer than this is cut: the model needs the gist, not megabytes. */
     static final int MAX_RESULT_CHARS = 24_000;
@@ -103,9 +162,11 @@ public class VoiceTools {
     private final ObjectMapper objectMapper;
     private final Map<String, Tool> tools = new LinkedHashMap<>();
 
-    public VoiceTools(BentoMcpTools whatsAppAndCrm, BentoBusinessTools business, BentoBankTools bank, ObjectMapper objectMapper) {
+    public VoiceTools(BentoMcpTools whatsAppAndCrm, BentoBusinessTools business, BentoBankTools bank,
+                      BentoSalesTools sales, BentoPurchaseTools purchases, BentoLedgerTools ledger, BentoWorkTools work,
+                      ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        for (Object bean : List.of(whatsAppAndCrm, business, bank)) {
+        for (Object bean : List.of(whatsAppAndCrm, business, bank, sales, purchases, ledger, work)) {
             for (Method method : bean.getClass().getMethods()) {
                 McpTool annotation = method.getAnnotation(McpTool.class);
                 if (annotation == null || !(READ.contains(annotation.name()) || WRITE.contains(annotation.name()))) {

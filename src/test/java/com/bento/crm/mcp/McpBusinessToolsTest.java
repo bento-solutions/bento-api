@@ -76,7 +76,8 @@ class McpBusinessToolsTest extends IntegrationTestBase {
                 "invoices_aging", "invoices_create_customer_invoice", "invoices_create_vendor_bill", "files_attach",
                 "files_list", "tasks_list", "tasks_create", "tasks_update", "payroll_list_employees", "payroll_list_runs",
                 "payroll_compute", "payroll_save_run", "ledger_trial_balance", "ledger_vat_summary", "cash_plan");
-        assertThat(names).noneMatch(n -> n.contains("delete") || n.contains("send_invoice") || n.contains("payment"));
+        // Recording payments was added on request (payments_record_*); nothing deletes or emails an invoice directly.
+        assertThat(names).noneMatch(n -> n.contains("delete") || n.contains("send_invoice"));
     }
 
     @Test

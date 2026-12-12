@@ -211,6 +211,24 @@ public class ChecklistService {
         return detail(item.getOrganizationId(), item.getRequestId());
     }
 
+    /**
+     * Staff tick a document off: one with a file is accepted as {@link #review} would; one without
+     * a file is marked accepted as received outside Bento (on paper, by email).
+     */
+    @Transactional
+    public ChecklistDtos.Detail markAccepted(UUID itemId, String note) {
+        DocumentRequestItem item = item(org(), itemId);
+        if (item.getFileId() != null) {
+            return review(itemId, new ChecklistDtos.Review(DocumentRequestItem.Status.ACCEPTED, note));
+        }
+        item.setStatus(DocumentRequestItem.Status.ACCEPTED);
+        if (item.getReceivedAt() == null) item.setReceivedAt(Instant.now());
+        item.setReviewNote(note == null || note.isBlank() ? null : cut(note.strip(), 500));
+        itemRepository.saveAndFlush(item);
+        settle(request(item.getOrganizationId(), item.getRequestId()));
+        return detail(item.getOrganizationId(), item.getRequestId());
+    }
+
     /** Staff file a document the client sent another way (email, in person). */
     @Transactional
     public ChecklistDtos.Detail staffUpload(UUID itemId, MultipartFile file) {
