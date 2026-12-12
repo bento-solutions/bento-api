@@ -1,6 +1,7 @@
 package com.bento.crm.assistant.voice;
 
 import com.bento.crm.apitoken.security.ApiTokenPrincipal;
+import com.bento.crm.mcp.BentoBankTools;
 import com.bento.crm.mcp.BentoBusinessTools;
 import com.bento.crm.mcp.BentoMcpTools;
 import com.bento.crm.mcp.McpCaller;
@@ -49,14 +50,16 @@ public class VoiceTools {
             "payroll_list_employees", "payroll_list_runs", "payroll_compute",
             "ledger_trial_balance", "ledger_vat_summary", "cash_plan",
             "whatsapp_account_status", "whatsapp_list_conversations", "whatsapp_get_conversation",
-            "whatsapp_get_message_status");
+            "whatsapp_get_message_status",
+            "bank_list_accounts", "bank_read_statement", "bank_unmatched_lines");
 
     /** Tools that change data: available only after the person confirmed a proposal naming them. */
     public static final Set<String> WRITE = Set.of(
             "crm_create_partner", "crm_update_partner",
             "invoices_create_customer_invoice", "invoices_create_vendor_bill",
             "files_attach", "tasks_create", "tasks_update", "payroll_save_run",
-            "whatsapp_send_message", "whatsapp_cancel_message");
+            "whatsapp_send_message", "whatsapp_cancel_message",
+            "bank_import_statement", "bank_match_lines");
 
     /** Shown in the voice bar while a tool runs. */
     static final Map<String, String> LABELS = Map.ofEntries(
@@ -80,7 +83,12 @@ public class VoiceTools {
             Map.entry("files_attach", "Attaching the file"),
             Map.entry("tasks_create", "Creating the task"),
             Map.entry("tasks_update", "Updating the task"),
-            Map.entry("payroll_save_run", "Saving the payroll run"));
+            Map.entry("payroll_save_run", "Saving the payroll run"),
+            Map.entry("bank_list_accounts", "Reading the bank accounts"),
+            Map.entry("bank_read_statement", "Reading the statement"),
+            Map.entry("bank_unmatched_lines", "Finding what each line pays"),
+            Map.entry("bank_import_statement", "Importing the statement"),
+            Map.entry("bank_match_lines", "Matching the lines"));
 
     /** A tool's answer longer than this is cut: the model needs the gist, not megabytes. */
     static final int MAX_RESULT_CHARS = 24_000;
@@ -95,9 +103,9 @@ public class VoiceTools {
     private final ObjectMapper objectMapper;
     private final Map<String, Tool> tools = new LinkedHashMap<>();
 
-    public VoiceTools(BentoMcpTools whatsAppAndCrm, BentoBusinessTools business, ObjectMapper objectMapper) {
+    public VoiceTools(BentoMcpTools whatsAppAndCrm, BentoBusinessTools business, BentoBankTools bank, ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        for (Object bean : List.of(whatsAppAndCrm, business)) {
+        for (Object bean : List.of(whatsAppAndCrm, business, bank)) {
             for (Method method : bean.getClass().getMethods()) {
                 McpTool annotation = method.getAnnotation(McpTool.class);
                 if (annotation == null || !(READ.contains(annotation.name()) || WRITE.contains(annotation.name()))) {

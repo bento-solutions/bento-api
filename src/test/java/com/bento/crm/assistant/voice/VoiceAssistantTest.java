@@ -77,6 +77,7 @@ class VoiceAssistantTest extends IntegrationTestBase {
     void clearScript() {
         model.replies.clear();
         model.toolsOffered.clear();
+        model.conversations.clear();
     }
 
     @Test
@@ -182,6 +183,111 @@ class VoiceAssistantTest extends IntegrationTestBase {
     }
 
     // ── helpers ──
+
+    /** An Attijariwafa-style export whose transfer does not name the invoice: left for the assistant to match. */
+    private static byte[] statementCsv() {
+        return """
+                ATTIJARIWAFA BANK
+                Relevé de compte;;;;;
+                RIB : 007 780 0001234567890123 45;;;;;
+                Date opération;Date valeur;Libellé;Débit;Crédit;Solde
+                ;;SOLDE INITIAL;;;10 000,00
+                02/10/2026;02/10/2026;VIR RECU ATLAS DISTRIBUTION;;1 000,00;11 000,00
+                05/10/2026;05/10/2026;PRLV CNSS SEPTEMBRE;300,00;;10 700,00
+                ;;SOLDE FINAL;;;10 700,00
+                """.getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+    }
+
+    private static byte[] orderPdf() throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        com.lowagie.text.Document doc = new com.lowagie.text.Document();
+        com.lowagie.text.pdf.PdfWriter.getInstance(doc, out);
+        doc.open();
+        doc.add(new com.lowagie.text.Paragraph("Bon de commande BC-118"));
+        doc.add(new com.lowagie.text.Paragraph("Maintenance annuelle 12000 MAD HT"));
+        doc.close();
+        return out.toByteArray();
+    }
+
+    private String attach(String token, String name, String type, byte[] content, int expected) throws Exception {
+        String body = mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/assistant/voice/files")
+                        .file(new org.springframework.mock.web.MockMultipartFile("file", name, type, content))
+                        .header("Authorization", "Bearer " + token))
+                .andExpect(status().is(expected)).andReturn().getResponse().getContentAsString();
+        return expected == 200 ? json.readTree(body).path("fileId").asText() : null;
+    }
+
+    private String rest(org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder req, String token, String body) throws Exception {
+        return mockMvc.perform(req.header("Authorization", "Bearer " + token).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsString();
+    }
+
+    @Test
+    void attachedFilesAreReadAndAStatementIsImportedThenMatchedAfterConfirm() throws Exception {
+        String admin = readyUser();
+        UUID org = orgIdOf(admin);
+        String customer = json.readTree(rest(post("/partners"), admin, "{\"type\": \"CUSTOMER\", \"name\": \"Atlas Distribution\"}")).path("id").asText();
+        String invoice = json.readTree(rest(post("/invoices"), admin, """
+                {"type": "CUSTOMER", "partnerId": "%s", "status": "SENT", "dueDate": "%s",
+                 "lines": [{"description": "Prestation", "qty": 1, "unitPrice": 1000, "vatRate": 0}]}
+                """.formatted(customer, java.time.LocalDate.now().plusDays(10)))).path("id").asText();
+        String account = json.readTree(rest(post("/bank/accounts"), admin,
+                "{\"name\": \"Attijari principal\", \"accountNumber\": \"007 780 0001234567890123 45\"}")).path("id").asText();
+
+        // Files are stored for the organization; other kinds are refused.
+        String statement = attach(admin, "releve-octobre.csv", "text/csv", statementCsv(), 200);
+        String order = attach(admin, "BC-118.pdf", "application/pdf", orderPdf(), 200);
+        attach(admin, "script.exe", "application/octet-stream", new byte[]{'M', 'Z', 1, 2, 3}, 415);
+
+        // A PDF's text goes to the model with the request, fenced as the document's content.
+        model.replies.add(text("This is order BC-118 for annual maintenance."));
+        stream(post("/assistant/voice/ask"), admin, "{\"text\": \"what is this?\", \"lang\": \"en\", \"fileIds\": [\"" + order + "\"]}");
+        assertThat(model.conversations.get(model.conversations.size() - 1))
+                .contains("BC-118.pdf").contains(order).contains("Bon de commande BC-118").contains("Maintenance annuelle");
+
+        // A file of another organization is unknown.
+        String other = readyUser();
+        mockMvc.perform(post("/assistant/voice/ask").header("Authorization", "Bearer " + other).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"text\": \"read it\", \"fileIds\": [\"" + statement + "\"]}")).andExpect(status().isNotFound());
+
+        // The statement is read without importing, then the import is proposed.
+        model.replies.add(toolCall("bank_read_statement", "{\"fileId\": \"" + statement + "\"}"));
+        model.replies.add(text("Statement for Attijari principal, 2 lines. <proposal>{\"summary\": \"Import the statement into Attijari principal\", \"tools\": [\"bank_import_statement\"]}</proposal>"));
+        String ask = stream(post("/assistant/voice/ask"), admin, "{\"text\": \"\", \"lang\": \"en\", \"fileIds\": [\"" + statement + "\"]}");
+        String conversation = json.readTree(dataOf(ask, "reply")).path("conversationId").asText();
+        assertThat(model.toolsOffered.get(model.toolsOffered.size() - 1)).contains("bank_read_statement").doesNotContain("bank_import_statement");
+        assertThat(model.conversations.get(model.conversations.size() - 1)).contains(account).contains("VIR RECU ATLAS");
+        assertThat(lines(account)).isZero();
+
+        // Confirmed: imported; the transfer does not name the invoice, so it is still unmatched.
+        model.replies.add(toolCall("bank_import_statement", "{\"fileId\": \"" + statement + "\", \"accountId\": \"" + account + "\"}"));
+        model.replies.add(text("Imported 2 lines."));
+        String confirm = stream(post("/assistant/voice/confirm"), admin, "{\"conversationId\": \"" + conversation + "\"}");
+        assertThat(json.readTree(dataOf(confirm, "done")).path("changed").get(0).asText()).isEqualTo("bank_import_statement");
+        assertThat(lines(account)).isEqualTo(2);
+        String importId = jdbc.queryForObject("SELECT id::text FROM bank_import WHERE bank_account_id = ?::uuid", String.class, account);
+        String transfer = jdbc.queryForObject("SELECT id::text FROM bank_transaction WHERE bank_account_id = ?::uuid AND description LIKE 'VIR RECU%'",
+                String.class, account);
+
+        // Asked to match the rest: the unmatched lines come with their best candidate, the invoice.
+        model.replies.add(toolCall("bank_unmatched_lines", "{\"importId\": \"" + importId + "\"}"));
+        model.replies.add(text("The transfer pays the invoice. <proposal>{\"summary\": \"Match the transfer to the invoice\", \"tools\": [\"bank_match_lines\"]}</proposal>"));
+        stream(post("/assistant/voice/ask"), admin, "{\"text\": \"match the rest\", \"lang\": \"en\", \"conversationId\": \"" + conversation + "\"}");
+        String seen = model.conversations.get(model.conversations.size() - 1);
+        assertThat(seen).contains(transfer).contains(invoice);
+
+        model.replies.add(toolCall("bank_match_lines", "{\"matches\": [{\"transactionId\": \"" + transfer + "\", \"kind\": \"INVOICE\", \"id\": \"" + invoice + "\"}]}"));
+        model.replies.add(text("Matched."));
+        stream(post("/assistant/voice/confirm"), admin, "{\"conversationId\": \"" + conversation + "\"}");
+        assertThat(jdbc.queryForObject("SELECT status FROM bank_transaction WHERE id = ?::uuid", String.class, transfer)).isEqualTo("MATCHED");
+        assertThat(jdbc.queryForObject("SELECT status FROM invoice WHERE id = ?::uuid", String.class, invoice)).isEqualTo("PAID");
+        assertThat(org).isNotNull();
+    }
+
+    private int lines(String account) {
+        Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM bank_transaction WHERE bank_account_id = ?::uuid", Integer.class, account);
+        return n == null ? 0 : n;
+    }
 
     private String readyUser() throws Exception {
         String admin = signUpAndLogin();

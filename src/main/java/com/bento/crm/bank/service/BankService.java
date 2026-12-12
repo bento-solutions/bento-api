@@ -222,6 +222,51 @@ public class BankService {
         return result(imp, s);
     }
 
+    /**
+     * A statement already stored in Bento (uploaded to the assistant's chat box) imported into an
+     * account: read, imported and matched like one dropped on the account.
+     */
+    @Transactional
+    public BankDtos.ImportResult importStoredFile(UUID fileId, UUID accountId) {
+        UUID orgId = org();
+        StoredFile file = fileRepository.findByOrganizationIdAndId(orgId, fileId)
+                .orElseThrow(() -> new ResourceNotFoundException("File not found"));
+        BankAccount account = find(accountId);
+        byte[] content = fileStorageService.readAll(file);
+        ParsedStatement s = reader.read(content, file.getContentType(), file.getFileName());
+        checkNumber(account, s);
+        BankImport imp = importService.importInto(orgId, account, s, file.getId(), null,
+                StatementReader.format(file.getContentType(), file.getFileName()).name().toLowerCase(Locale.ROOT));
+        return result(imp, s);
+    }
+
+    /** A statement stored in Bento, read without importing it: what it holds and which account it is for. */
+    public ParsedStatement readStoredFile(UUID fileId) {
+        StoredFile file = fileRepository.findByOrganizationIdAndId(org(), fileId)
+                .orElseThrow(() -> new ResourceNotFoundException("File not found"));
+        return reader.read(fileStorageService.readAll(file), file.getContentType(), file.getFileName());
+    }
+
+    /** The account a statement's number belongs to, if Bento has it. */
+    public java.util.Optional<BankAccount> accountForNumber(String number) {
+        return number == null ? java.util.Optional.empty() : importService.matchAccount(org(), number);
+    }
+
+    /** An unmatched line of an import and the best invoice, payment or expense it could be, if any. */
+    public record LineToMatch(BankDtos.Transaction line, BankDtos.Candidate best) {}
+
+    /** The lines of an import still unmatched, each with its best candidate. */
+    public List<LineToMatch> unmatchedOfImport(UUID importId, int limit) {
+        List<BankDtos.Transaction> lines = jdbc.query(TX_SELECT
+                        + " WHERE t.organization_id = ? AND t.import_id = ? AND t.status = 'UNMATCHED' AND t.deleted_at IS NULL"
+                        + " ORDER BY t.booking_date, t.id LIMIT ?",
+                BankService::row, org(), importId, Math.min(Math.max(limit, 1), 100));
+        return lines.stream().map(l -> {
+            List<BankDtos.Candidate> c = reconciliation.candidates(org(), reconciliation.transaction(org(), l.id()));
+            return new LineToMatch(l, c.isEmpty() ? null : c.get(0));
+        }).toList();
+    }
+
     /** A statement that names another account is refused, so lines never land in the wrong account. */
     private static void checkNumber(BankAccount account, ParsedStatement s) {
         if (s.accountNumber() == null || s.accountNumber().length() < 8) return;

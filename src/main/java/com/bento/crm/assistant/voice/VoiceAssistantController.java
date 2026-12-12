@@ -62,6 +62,14 @@ public class VoiceAssistantController {
         return assistant.ask(caller(), request);
     }
 
+    /** A file attached in the chat box: stored in the drive, then named by id in the next request. */
+    @PostMapping(value = "/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> upload(@org.springframework.web.bind.annotation.RequestPart("file") org.springframework.web.multipart.MultipartFile file)
+            throws java.io.IOException {
+        return AssistantFiles.json(assistant.upload(caller(), file));
+    }
+
     @PostMapping(value = "/confirm", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @PreAuthorize("isAuthenticated()")
     public SseEmitter confirm(@RequestBody ConversationRequest request) {

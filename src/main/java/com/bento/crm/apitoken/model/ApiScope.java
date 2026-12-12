@@ -41,7 +41,11 @@ public enum ApiScope {
     /** Read the ledger: trial balance, general ledger, partner balances, financial statements, VAT totals. */
     LEDGER_READ("ledger:read", Set.of(Permission.LEDGER_READ)),
     /** Read the cash plan: cash today and the weeks ahead. */
-    CASHPLAN_READ("cashplan:read", Set.of(Permission.PAYMENTS_READ));
+    CASHPLAN_READ("cashplan:read", Set.of(Permission.PAYMENTS_READ)),
+    /** Read bank accounts, statements and their lines, and what each unmatched line could be. */
+    BANK_READ("bank:read", Set.of(Permission.PAYMENTS_READ)),
+    /** Import statements stored in Bento and match their lines to invoices, payments and expenses. Never delete. */
+    BANK_WRITE("bank:write", Set.of(Permission.PAYMENTS_READ, Permission.PAYMENTS_WRITE));
 
     private final String value;
     private final Set<Permission> permissions;

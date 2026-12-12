@@ -64,8 +64,17 @@ public class VoiceAssistantService {
     private final Map<UUID, Conversation> conversations = new ConcurrentHashMap<>();
     private final Set<UUID> busyUsers = ConcurrentHashMap.newKeySet();
 
+    private final AssistantFiles files;
+
+    VoiceAssistantService(VoiceModel model, VoiceTools tools, VoiceAssistantStore store,
+                          VoiceAssistantProperties props, ObjectMapper json) {
+        this(model, tools, store, props, json, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
     public VoiceAssistantService(VoiceModel model, VoiceTools tools, VoiceAssistantStore store,
-                                 VoiceAssistantProperties props, ObjectMapper json) {
+                                 VoiceAssistantProperties props, ObjectMapper json, AssistantFiles files) {
+        this.files = files;
         this.model = model;
         this.tools = tools;
         this.store = store;
@@ -78,7 +87,13 @@ public class VoiceAssistantService {
     }
 
     public record AskRequest(String text, String lang, VoicePrompts.Context context, String conversationId,
-                             List<Map<String, Object>> pages, List<String> commands, String screen) {
+                             List<Map<String, Object>> pages, List<String> commands, String screen, List<String> fileIds) {
+    }
+
+    /** A file attached in the chat box, stored for this organization. */
+    public AssistantFiles.Uploaded upload(Caller caller, org.springframework.web.multipart.MultipartFile file) throws java.io.IOException {
+        requireAccess(caller);
+        return files.upload(caller.organizationId(), file);
     }
 
     /** How long the browser has to carry out a screen step and send the new screen back. */
@@ -132,10 +147,13 @@ public class VoiceAssistantService {
 
     public SseEmitter ask(Caller caller, AskRequest request) {
         String text = request.text() == null ? "" : request.text().trim();
-        if (text.isEmpty() || text.length() > 2000) {
+        boolean attached = request.fileIds() != null && !request.fileIds().isEmpty();
+        if ((text.isEmpty() && !attached) || text.length() > 2000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Say something (at most 2000 characters)");
         }
         requireAccess(caller);
+        String attachments = attached ? files.describe(caller.organizationId(), request.fileIds()) : "";
+        if (text.isEmpty()) text = "(The person attached files without a message: say what they hold and what you can do with them.)";
         Conversation existing = conversation(caller, request.conversationId());
         if (existing == null) {
             ArrayNode messages = json.createArrayNode();
@@ -148,7 +166,8 @@ public class VoiceAssistantService {
         pages.forEach(p -> c.pageIds.add(p.id()));
         // The command list is long: the model gets it once per conversation and keeps it.
         List<String> commands = c.commandsSent ? List.of() : VoicePrompts.commands(request.commands());
-        String prompt = VoicePrompts.request(text, request.context(), pages, commands, request.screen());
+        String asked = VoicePrompts.request(text, request.context(), pages, commands, request.screen());
+        String prompt = attachments.isEmpty() ? asked : asked + "\n" + attachments;
         c.proposal = null;
         return start(caller, c, emitter -> {
             send(emitter, "start", Map.of("conversationId", c.id.toString()));
