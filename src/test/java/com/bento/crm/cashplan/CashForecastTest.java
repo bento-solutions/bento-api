@@ -57,6 +57,13 @@ class CashForecastTest extends IntegrationTestBase {
         assertThat(f.at("/groups/ESTIMATED_OUT/bySource/PROVISION").isMissingNode()).isFalse();
         assertThat(f.path("monthly").size()).isGreaterThanOrEqualTo(6);
         assertThat(f.path("taxDeadlines").size()).isGreaterThan(0);
+        // The balance counts invoiced income only: the deals never lift it.
+        BigDecimal in = BigDecimal.ZERO, out = BigDecimal.ZERO;
+        for (JsonNode m : f.path("monthly")) {
+            in = in.add(dec(m.path("realisticIn")));
+            out = out.add(dec(m.path("realisticOut"))).add(dec(m.path("estimatedOut")));
+        }
+        assertThat(dec(f.path("endBalance"))).isEqualByComparingTo(dec(f.path("cash")).add(in).subtract(out));
 
         // An admin raises the open-deal probability: the estimate follows.
         mockMvc.perform(put("/bank/cash-forecast/settings").header("Authorization", "Bearer " + jwt)

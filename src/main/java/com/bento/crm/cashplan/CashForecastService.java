@@ -92,6 +92,7 @@ public class CashForecastService {
     public record Line(LocalDate date, String group, String source, String label, BigDecimal amount, String basis,
                        String refType, UUID refId) {}
 
+    /** balance: cash at the month's end counting invoiced income only, and all expenses. */
     public record Month(String month, BigDecimal realisticIn, BigDecimal estimatedIn, BigDecimal realisticOut,
                         BigDecimal estimatedOut, BigDecimal net, BigDecimal balance) {}
 
@@ -193,7 +194,8 @@ public class CashForecastService {
         for (Map.Entry<YearMonth, BigDecimal[]> e : byMonth.entrySet()) {
             BigDecimal[] b = e.getValue();
             BigDecimal net = b[0].add(b[1]).subtract(b[2]).subtract(b[3]);
-            balance = balance.add(net);
+            // The balance is cautious: it counts only invoiced income (no deals), and every expense, due or estimated.
+            balance = balance.add(b[0]).subtract(b[2]).subtract(b[3]);
             if (balance.compareTo(lowest) < 0) {
                 lowest = balance;
                 lowestMonth = e.getKey().toString();
