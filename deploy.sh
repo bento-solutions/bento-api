@@ -84,7 +84,8 @@ if [ -z "$CONTAINER" ]; then
 fi
 
 echo "Waiting for $PROJECT/app ($CONTAINER) to become healthy..."
-for i in $(seq 1 90); do
+# Startup takes about 95 s on the server (Flyway, Hibernate, MCP tools); 240 s leaves room as it grows.
+for i in $(seq 1 240); do
   status="$(docker inspect -f '{{.State.Health.Status}}' "$CONTAINER" 2>/dev/null || echo missing)"
   case "$status" in
     healthy)
@@ -101,6 +102,6 @@ for i in $(seq 1 90); do
   sleep 1
 done
 
-echo "ERROR: $PROJECT/app did not become healthy within 90s (last status: ${status:-unknown})" >&2
+echo "ERROR: $PROJECT/app did not become healthy within 240s (last status: ${status:-unknown})" >&2
 docker logs "$CONTAINER" --tail 80 >&2
 exit 1
