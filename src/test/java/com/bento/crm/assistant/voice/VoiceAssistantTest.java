@@ -41,6 +41,7 @@ class VoiceAssistantTest extends IntegrationTestBase {
     static final class ScriptedModel implements VoiceModel {
         final ConcurrentLinkedQueue<JsonNode> replies = new ConcurrentLinkedQueue<>();
         final List<List<String>> toolsOffered = new CopyOnWriteArrayList<>();
+        final List<String> conversations = new CopyOnWriteArrayList<>();
 
         @Override public boolean configured() { return true; }
         @Override public String modelName() { return "scripted"; }
@@ -50,6 +51,7 @@ class VoiceAssistantTest extends IntegrationTestBase {
             List<String> names = new ArrayList<>();
             tools.forEach(t -> names.add(t.path("function").path("name").asText()));
             toolsOffered.add(names);
+            conversations.add(messages.toString());
             JsonNode next = replies.poll();
             if (next == null) throw new VoiceModelException("script ran out", null);
             return next;
@@ -127,6 +129,36 @@ class VoiceAssistantTest extends IntegrationTestBase {
     }
 
     @Test
+    void worksTheScreenStepByStep_withTheBrowserAnsweringEachStep() throws Exception {
+        String admin = readyUser();
+        model.replies.add(toolCall("screen_act", "{\"actions\": [{\"do\": \"fill\", \"id\": \"f1\", \"value\": \"Hickory, North Carolina 123\"}]}"));
+        model.replies.add(text("Billing address filled: check it and press Save draft."));
+
+        MvcResult result = mockMvc.perform(post("/assistant/voice/ask").header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"text\": \"billing address Hickory North Carolina 123\", \"screen\": \"Screen: dialog \\\"Invoice\\\"\\nf1 text \\\"Billing address\\\" = \\\"\\\"\"}"))
+                .andExpect(request().asyncStarted()).andReturn();
+        String step = waitFor(result, "event:screen");
+        JsonNode screen = json.readTree(dataOf(step, "screen"));
+        assertThat(screen.path("tool").asText()).isEqualTo("screen_act");
+        assertThat(screen.path("arguments").asText()).contains("Hickory");
+        String conversation = json.readTree(dataOf(step, "start")).path("conversationId").asText();
+
+        // The browser did it and sends the new screen back; the model reads it on its next step.
+        mockMvc.perform(post("/assistant/voice/screen-result").header("Authorization", "Bearer " + admin)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(java.util.Map.of("conversationId", conversation,
+                                "callId", screen.path("callId").asText(),
+                                "result", "{\"done\": [\"fill f1\"], \"screen\": \"f1 text Billing address = Hickory\"}"))))
+                .andExpect(status().isOk());
+        String done = waitFor(result, "event:done");
+        assertThat(done).contains("check it and press Save draft");
+        assertThat(model.toolsOffered.get(0)).contains("screen_act", "app_command", "open_page");
+        assertThat(model.conversations.get(0)).contains("Billing address");
+        assertThat(model.conversations.get(1)).contains("fill f1");
+    }
+
+    @Test
     void anotherUserCannotContinueSomeonesConversation() throws Exception {
         String admin = readyUser();
         model.replies.add(text("You have no unpaid bills."));
@@ -181,6 +213,15 @@ class VoiceAssistantTest extends IntegrationTestBase {
             Thread.sleep(50);
         }
         throw new AssertionError("The stream did not end: " + result.getResponse().getContentAsString());
+    }
+
+    private static String waitFor(MvcResult result, String marker) throws Exception {
+        for (int i = 0; i < 200; i++) {
+            String content = result.getResponse().getContentAsString();
+            if (content.contains(marker) || content.contains("event:error")) return content;
+            Thread.sleep(50);
+        }
+        throw new AssertionError("No " + marker + " in: " + result.getResponse().getContentAsString());
     }
 
     private static String dataOf(String stream, String event) {

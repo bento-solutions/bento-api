@@ -27,7 +27,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Collectors;
@@ -75,8 +78,11 @@ public class VoiceAssistantService {
     }
 
     public record AskRequest(String text, String lang, VoicePrompts.Context context, String conversationId,
-                             List<Map<String, Object>> pages, List<String> commands) {
+                             List<Map<String, Object>> pages, List<String> commands, String screen) {
     }
+
+    /** How long the browser has to carry out a screen step and send the new screen back. */
+    static final Duration SCREEN_WAIT = Duration.ofSeconds(40);
 
     static final class Conversation {
         final UUID id = UUID.randomUUID();
@@ -89,6 +95,8 @@ public class VoiceAssistantService {
         volatile Instant proposedAt;
         volatile Instant lastUsed = Instant.now();
         volatile boolean cancelled;
+        /** Screen steps sent to the browser and not yet answered, by call id. */
+        final Map<String, CompletableFuture<String>> screenCalls = new ConcurrentHashMap<>();
 
         Conversation(UUID organizationId, UUID userId, ArrayNode messages) {
             this.organizationId = organizationId;
@@ -140,7 +148,7 @@ public class VoiceAssistantService {
         pages.forEach(p -> c.pageIds.add(p.id()));
         // The command list is long: the model gets it once per conversation and keeps it.
         List<String> commands = c.commandsSent ? List.of() : VoicePrompts.commands(request.commands());
-        String prompt = VoicePrompts.request(text, request.context(), pages, commands);
+        String prompt = VoicePrompts.request(text, request.context(), pages, commands, request.screen());
         c.proposal = null;
         return start(caller, c, emitter -> {
             send(emitter, "start", Map.of("conversationId", c.id.toString()));
@@ -195,7 +203,19 @@ public class VoiceAssistantService {
         if (conv != null) {
             conv.proposal = null;
             conv.cancelled = true;
+            conv.screenCalls.values().forEach(f -> f.complete("Error: stopped by the person"));
         }
+    }
+
+    /** The browser's answer to a screen step: what it did and the new screen. */
+    public void screenResult(Caller caller, String conversationId, String callId, String result) {
+        Conversation conv = conversation(caller, conversationId);
+        CompletableFuture<String> waiting = conv == null || callId == null ? null : conv.screenCalls.get(callId);
+        if (waiting == null) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No screen step is waiting for this answer");
+        }
+        String r = result == null ? "" : result;
+        waiting.complete(r.length() > 30_000 ? r.substring(0, 30_000) + "…(cut)" : r);
     }
 
     // ── The loop ──
@@ -207,6 +227,7 @@ public class VoiceAssistantService {
         conv.cancelled = false;
         conv.messages.add(message("user", prompt));
         ArrayNode definitions = tools.definitions(allowed);
+        definitions.addAll(ScreenTools.definitions(json));
         ApiTokenPrincipal as = principal(caller);
         List<String> changed = new ArrayList<>();
         for (int step = 0; step < props.getMaxSteps(); step++) {
@@ -233,7 +254,10 @@ public class VoiceAssistantService {
             for (JsonNode call : calls) {
                 String name = call.path("function").path("name").asText("");
                 String result;
-                if (!allowed.contains(name)) {
+                if (ScreenTools.NAMES.contains(name)) {
+                    send(emitter, "progress", Map.of("tool", name, "label", ScreenTools.LABELS.get(name)));
+                    result = onScreen(conv, emitter, name, call.path("function").path("arguments").asText("{}"));
+                } else if (!allowed.contains(name)) {
                     result = "Error: " + name + " is not available now. Changes need the person's confirmation: end your reply with a proposal.";
                 } else {
                     send(emitter, "progress", Map.of("tool", name, "label", VoiceTools.label(name)));
@@ -249,6 +273,36 @@ public class VoiceAssistantService {
             }
         }
         return new Turn("I stopped: this needed too many steps. Try a narrower request.", changed);
+    }
+
+    /** Hands a screen step to the browser and waits for the new screen, or for the person to stop. */
+    private String onScreen(Conversation conv, SseEmitter emitter, String tool, String arguments) {
+        String callId = UUID.randomUUID().toString();
+        CompletableFuture<String> answer = new CompletableFuture<>();
+        conv.screenCalls.put(callId, answer);
+        try {
+            Map<String, Object> step = new LinkedHashMap<>();
+            step.put("callId", callId);
+            step.put("tool", tool);
+            step.put("arguments", arguments);
+            send(emitter, "screen", step);
+            long deadline = System.nanoTime() + SCREEN_WAIT.toNanos();
+            while (true) {
+                if (conv.cancelled) throw new Cancelled();
+                try {
+                    return answer.get(500, TimeUnit.MILLISECONDS);
+                } catch (TimeoutException e) {
+                    if (System.nanoTime() > deadline) return "Error: the screen did not answer in time";
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Cancelled();
+        } catch (java.util.concurrent.ExecutionException e) {
+            return "Error: the screen step failed";
+        } finally {
+            conv.screenCalls.remove(callId);
+        }
     }
 
     /** The signed-in user as a tool caller: their own role's rights, through every tool's checks. */

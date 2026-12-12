@@ -29,8 +29,8 @@ public class VoiceAssistantProperties {
     private String reasoningEffort = "low";
     private int maxTokens = 8000;
     private int timeoutSeconds = 120;
-    /** Model calls allowed for one request (each tool round is one call). */
-    private int maxSteps = 8;
+    /** Model calls allowed for one request (each tool or screen round is one call; filling a form takes a few). */
+    private int maxSteps = 16;
     /** A conversation idle for longer is forgotten. */
     private int conversationMinutes = 30;
     /** Budget given to an organization until an admin sets its own. */

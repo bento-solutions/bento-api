@@ -68,6 +68,17 @@ public class VoiceAssistantController {
         return assistant.confirm(caller(), request.conversationId());
     }
 
+    public record ScreenResultRequest(String conversationId, String callId, String result) {
+    }
+
+    /** The browser carried out a screen step: what it did and the new screen. */
+    @PostMapping("/screen-result")
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> screenResult(@RequestBody ScreenResultRequest request) {
+        assistant.screenResult(caller(), request.conversationId(), request.callId(), request.result());
+        return Map.of("received", true);
+    }
+
     @PostMapping("/cancel")
     @PreAuthorize("isAuthenticated()")
     public Map<String, Object> cancel(@RequestBody ConversationRequest request) {
