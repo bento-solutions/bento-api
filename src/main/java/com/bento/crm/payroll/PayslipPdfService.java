@@ -230,15 +230,18 @@ public class PayslipPdfService {
         t.addCell(right(deduction == null ? "" : amount(deduction), f));
     }
 
+    /** A subtotal (brut, net imposable, net à payer): its amount sits in the "À payer" column, never under "À retenir". */
     private static void total(PdfPTable t, String label, BigDecimal amount) {
         PdfPCell c = cell(new Phrase(label, BOLD), Rectangle.BOTTOM);
         c.setColspan(3);
         c.setBackgroundColor(BAND);
         t.addCell(c);
         PdfPCell v = right(amount(amount), BOLD);
-        v.setColspan(2);
         v.setBackgroundColor(BAND);
         t.addCell(v);
+        PdfPCell empty = right("", BOLD);
+        empty.setBackgroundColor(BAND);
+        t.addCell(empty);
     }
 
     private static void info(PdfPTable t, String label, String value) {

@@ -78,6 +78,8 @@ class PayrollEngineFlowTest extends IntegrationTestBase {
         for (JsonNode l : entry.get("lines")) {
             m.merge(l.get("accountCode").asText(), l.get("debit").decimalValue().subtract(l.get("credit").decimalValue()), BigDecimal::add);
         }
+        // Same amounts compare equal whatever their scale (26171.1 and 26171.10).
+        m.replaceAll((k, v) -> v.setScale(2, java.math.RoundingMode.UNNECESSARY));
         return m;
     }
 
@@ -108,7 +110,8 @@ class PayrollEngineFlowTest extends IntegrationTestBase {
         assertThat(byCode.get("FAMILY_DEDUCTION_PER_DEPENDANT").get("value").decimalValue()).isEqualByComparingTo("600");
         assertThat(byCode.get("FAMILY_DEDUCTION_PER_DEPENDANT").get("status").asText()).isEqualTo("CONFIRMED");
         assertThat(byCode.get("FAMILY_DEDUCTION_PER_DEPENDANT").get("sourceRef").asText()).contains("74-I");
-        assertThat(byCode.get("CNSS_PS_EMPLOYEE").get("value").isNull()).isTrue();
+        // The API leaves null fields out: an unconfirmed value has no "value".
+        assertThat(byCode.get("CNSS_PS_EMPLOYEE").hasNonNull("value")).isFalse();
         assertThat(byCode.get("CNSS_PS_EMPLOYEE").get("status").asText()).isEqualTo("A_VERIFIER");
         assertThat(sheet.get("scales").toString()).contains("IR_ANNUAL").contains("73-I");
     }
@@ -229,7 +232,7 @@ class PayrollEngineFlowTest extends IntegrationTestBase {
         // Reopening reverses the entry and returns the month to draft.
         run = json(post("/payroll-calcs/" + id + "/reopen"), token, null, 200);
         assertThat(run.get("status").asText()).isEqualTo("DRAFT");
-        assertThat(run.get("payrollRunId").isNull()).isTrue();
+        assertThat(run.hasNonNull("payrollRunId")).isFalse();
         assertThat(json(get("/ledger/entries/" + entry.get("id").asText()), token, null, 200).hasNonNull("reversedById")).isTrue();
         assertThat(json(get("/payroll-runs?year=2026"), token, null, 200)).isEmpty();
         json(delete("/payroll-calcs/" + id), token, null, 204);
