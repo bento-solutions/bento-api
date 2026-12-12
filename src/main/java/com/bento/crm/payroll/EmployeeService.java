@@ -14,7 +14,10 @@ import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -36,15 +39,30 @@ public class EmployeeService {
     }
 
     public List<PayrollDtos.Employee> list() {
+        Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), null);
         return jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.deleted_at IS NULL ORDER BY e.last_name, e.first_name",
-                (rs, i) -> map(rs, LocalDate.now()), org());
+                (rs, i) -> map(rs, LocalDate.now(), allowances), org());
     }
 
     public PayrollDtos.Employee get(UUID id) {
+        Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), id);
         List<PayrollDtos.Employee> found = jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.id = ? AND e.deleted_at IS NULL",
-                (rs, i) -> map(rs, LocalDate.now()), org(), id);
+                (rs, i) -> map(rs, LocalDate.now(), allowances), org(), id);
         if (found.isEmpty()) throw new ResourceNotFoundException("Employee not found");
         return found.get(0);
+    }
+
+    /** The recurring allowances of the organization's employees (or of one), by employee, in order. */
+    Map<UUID, List<PayrollDtos.AllowanceDto>> allowances(UUID orgId, UUID employeeId) {
+        Map<UUID, List<PayrollDtos.AllowanceDto>> out = new HashMap<>();
+        jdbc.query("SELECT * FROM employee_allowance WHERE organization_id = ? AND deleted_at IS NULL"
+                        + (employeeId == null ? "" : " AND employee_id = ?") + " ORDER BY position, created_at",
+                rs -> {
+                    out.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new PayrollDtos.AllowanceDto(
+                            rs.getObject("id", UUID.class), rs.getString("label"), rs.getBigDecimal("amount"), rs.getBoolean("taxable"),
+                            rs.getBoolean("cnss_subject")));
+                }, employeeId == null ? new Object[]{orgId} : new Object[]{orgId, employeeId});
+        return out;
     }
 
     @Transactional
@@ -64,31 +82,49 @@ public class EmployeeService {
         if (dependents < 0 || dependents > PayrollRules.MAX_DEPENDENTS) {
             throw new IllegalArgumentException("Dependents are between 0 and " + PayrollRules.MAX_DEPENDENTS);
         }
+        String marital = blank(r.maritalStatus()) == null ? null : r.maritalStatus().trim().toUpperCase(Locale.ROOT);
+        if (marital != null && !PayrollDtos.MARITAL_STATUSES.contains(marital)) {
+            throw new IllegalArgumentException("Unknown marital status: " + marital);
+        }
+        if (r.seniorityDate() != null && r.seniorityDate().isAfter(r.hireDate())) {
+            throw new IllegalArgumentException("The seniority date cannot be after the hire date");
+        }
+        List<PayrollDtos.AllowanceDto> allowances = r.allowances() == null ? null : validAllowances(r.allowances());
         if (r.costCenterId() != null) {
             costCenters.findByOrganizationIdAndId(orgId, r.costCenterId())
                     .orElseThrow(() -> new ResourceNotFoundException("Cost center not found"));
         }
         Object[] values = {first, last, blank(r.cin()) == null ? null : blank(r.cin()).toUpperCase(Locale.ROOT), blank(r.cnssNumber()),
                 blank(r.jobTitle()), blank(r.department()), contract, r.hireDate(), r.exitDate(), gross, r.costCenterId(),
-                blank(r.email()), blank(r.phone()), blank(r.notes()), dependents};
+                blank(r.email()), blank(r.phone()), blank(r.notes()), dependents, marital, r.seniorityDate()};
         try {
             if (id == null) {
                 id = jdbc.queryForObject("""
                         INSERT INTO employee (first_name, last_name, cin, cnss_number, job_title, department, contract_type, hire_date,
-                                              exit_date, monthly_gross, cost_center_id, email, phone, notes, dependents, organization_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                                              exit_date, monthly_gross, cost_center_id, email, phone, notes, dependents, marital_status,
+                                              seniority_date, organization_id)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
                         """, UUID.class, append(values, orgId));
             } else {
                 int n = jdbc.update("""
                         UPDATE employee SET first_name = ?, last_name = ?, cin = ?, cnss_number = ?, job_title = ?, department = ?,
                             contract_type = ?, hire_date = ?, exit_date = ?, monthly_gross = ?, cost_center_id = ?, email = ?,
-                            phone = ?, notes = ?, dependents = ?, updated_at = now(), version = version + 1
+                            phone = ?, notes = ?, dependents = ?, marital_status = ?, seniority_date = ?, updated_at = now(), version = version + 1
                         WHERE organization_id = ? AND id = ? AND deleted_at IS NULL
                         """, append(append(values, orgId), id));
                 if (n == 0) throw new ResourceNotFoundException("Employee not found");
             }
         } catch (DuplicateKeyException e) {
             throw new IllegalArgumentException("Another employee already has this CIN");
+        }
+        if (allowances != null) {
+            jdbc.update("UPDATE employee_allowance SET deleted_at = now() WHERE organization_id = ? AND employee_id = ? AND deleted_at IS NULL",
+                    orgId, id);
+            int pos = 0;
+            for (PayrollDtos.AllowanceDto a : allowances) {
+                jdbc.update("INSERT INTO employee_allowance (organization_id, employee_id, label, amount, taxable, cnss_subject, position)"
+                        + " VALUES (?, ?, ?, ?, ?, ?, ?)", orgId, id, a.label(), a.amount(), a.taxable(), a.cnssSubject(), pos++);
+            }
         }
         return get(id);
     }
@@ -99,14 +135,29 @@ public class EmployeeService {
         if (n == 0) throw new ResourceNotFoundException("Employee not found");
     }
 
-    static PayrollDtos.Employee map(ResultSet rs, LocalDate today) throws SQLException {
+    private static List<PayrollDtos.AllowanceDto> validAllowances(List<PayrollDtos.AllowanceDto> in) {
+        List<PayrollDtos.AllowanceDto> out = new ArrayList<>();
+        for (PayrollDtos.AllowanceDto a : in) {
+            if (a == null) continue;
+            String label = required(a.label(), "Each allowance needs a label");
+            BigDecimal amount = a.amount() == null ? BigDecimal.ZERO : a.amount().setScale(2, RoundingMode.HALF_UP);
+            if (amount.signum() <= 0) throw new IllegalArgumentException("An allowance's amount must be above zero");
+            out.add(new PayrollDtos.AllowanceDto(null, label, amount, a.taxable(), a.cnssSubject()));
+        }
+        return out;
+    }
+
+    static PayrollDtos.Employee map(ResultSet rs, LocalDate today, Map<UUID, List<PayrollDtos.AllowanceDto>> allowances)
+            throws SQLException {
         LocalDate exit = rs.getObject("exit_date", LocalDate.class);
-        return new PayrollDtos.Employee(rs.getObject("id", UUID.class), rs.getString("first_name"), rs.getString("last_name"),
+        UUID id = rs.getObject("id", UUID.class);
+        return new PayrollDtos.Employee(id, rs.getString("first_name"), rs.getString("last_name"),
                 rs.getString("cin"), rs.getString("cnss_number"), rs.getString("job_title"), rs.getString("department"),
                 rs.getString("contract_type"), rs.getObject("hire_date", LocalDate.class), exit, rs.getBigDecimal("monthly_gross"),
                 rs.getObject("cost_center_id", UUID.class), rs.getString("cc_code"), rs.getString("cc_name"), rs.getString("email"),
                 rs.getString("phone"), rs.getString("notes"), exit == null || exit.isAfter(today),
-                rs.getInt("dependents"));
+                rs.getInt("dependents"), rs.getString("marital_status"), rs.getObject("seniority_date", LocalDate.class),
+                allowances.getOrDefault(id, List.of()));
     }
 
     private static String required(String s, String message) {

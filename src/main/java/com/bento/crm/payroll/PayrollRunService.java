@@ -92,6 +92,7 @@ public class PayrollRunService {
                         """, UUID.class, orgId, v.period, v.date, v.gross, v.employeeSocial, v.incomeTax, v.other, v.net,
                         v.employerSocial, v.notes);
             } else {
+                refuseCalculated(orgId, id);
                 List<UUID> found = jdbc.queryForList(
                         "SELECT entry_id FROM payroll_run WHERE organization_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
                         UUID.class, orgId, id);
@@ -122,6 +123,16 @@ public class PayrollRunService {
 
     @Transactional
     public void delete(UUID id) {
+        refuseCalculated(org(), id);
+        reverseAndDelete(id);
+    }
+
+    /**
+     * Deletes the run and reverses its entry, also for a run a validated calculation posted: only
+     * PayrollCalcService calls it, when a calculated month is reopened.
+     */
+    @Transactional
+    void reverseAndDelete(UUID id) {
         UUID orgId = org();
         List<UUID> found = jdbc.queryForList(
                 "SELECT entry_id FROM payroll_run WHERE organization_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE",
@@ -129,6 +140,15 @@ public class PayrollRunService {
         if (found.isEmpty()) throw new ResourceNotFoundException("Payroll run not found");
         reverse(orgId, found.get(0));
         jdbc.update("UPDATE payroll_run SET deleted_at = now(), entry_id = NULL WHERE id = ?", id);
+    }
+
+    /** A run posted by a validated calculated month is changed only by reopening that month (its payslips would differ). */
+    private void refuseCalculated(UUID orgId, UUID runId) {
+        if (Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM payroll_calc_run WHERE organization_id = ? AND payroll_run_id = ? AND deleted_at IS NULL)
+                """, Boolean.class, orgId, runId))) {
+            throw new IllegalArgumentException("This payroll run was calculated and validated in Bento: reopen the calculated month to change it");
+        }
     }
 
     /** Whether the organization records its payroll here: bank lines then clear 4432 and 4441. */

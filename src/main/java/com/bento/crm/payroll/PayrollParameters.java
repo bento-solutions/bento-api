@@ -1,0 +1,125 @@
+package com.bento.crm.payroll;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The payroll parameters in force on one date, loaded from payroll_parameter and payroll_scale (V58/V59).
+ * A value is null when it is not confirmed yet ([À VÉRIFIER]): asking for it records it as missing, and
+ * {@link #check()} then refuses the calculation, naming every missing code.
+ */
+public final class PayrollParameters {
+
+    public static final String CNSS_PS_EMPLOYEE = "CNSS_PS_EMPLOYEE";
+    public static final String CNSS_PS_EMPLOYER = "CNSS_PS_EMPLOYER";
+    public static final String CNSS_PS_CEILING_MONTH = "CNSS_PS_CEILING_MONTH";
+    public static final String AMO_EMPLOYEE = "AMO_EMPLOYEE";
+    public static final String AMO_EMPLOYER = "AMO_EMPLOYER";
+    public static final String AMO_SOLIDARITY_EMPLOYER = "AMO_SOLIDARITY_EMPLOYER";
+    public static final String FAMILY_ALLOWANCE_EMPLOYER = "FAMILY_ALLOWANCE_EMPLOYER";
+    public static final String TRAINING_TAX_EMPLOYER = "TRAINING_TAX_EMPLOYER";
+    public static final String PRO_EXPENSES_RATE_LOW = "PRO_EXPENSES_RATE_LOW";
+    public static final String PRO_EXPENSES_RATE_HIGH = "PRO_EXPENSES_RATE_HIGH";
+    public static final String PRO_EXPENSES_THRESHOLD_YEAR = "PRO_EXPENSES_THRESHOLD_YEAR";
+    public static final String PRO_EXPENSES_CAP_YEAR = "PRO_EXPENSES_CAP_YEAR";
+    public static final String FAMILY_DEDUCTION_PER_DEPENDANT = "FAMILY_DEDUCTION_PER_DEPENDANT";
+    public static final String FAMILY_DEDUCTION_MAX = "FAMILY_DEDUCTION_MAX";
+    public static final String SMIG_HOURLY = "SMIG_HOURLY";
+    public static final String LEGAL_HOURS_MONTH = "LEGAL_HOURS_MONTH";
+    public static final String IR_SCALE = "IR_ANNUAL";
+    public static final String SENIORITY_SCALE = "SENIORITY";
+    public static final String OVERTIME_SCALE = "OVERTIME";
+
+    /** One scale row: above `lower`, up to `upper` (null: no upper bound), at `rate`. Nulls: not confirmed. */
+    public record Step(BigDecimal lower, BigDecimal upper, BigDecimal rate) {
+        boolean complete(boolean needsLower) {
+            return rate != null && (!needsLower || lower != null);
+        }
+    }
+
+    /** Thrown when a parameter the calculation needs is not confirmed yet. */
+    public static class MissingParameterException extends IllegalArgumentException {
+        private final List<String> codes;
+
+        public MissingParameterException(List<String> codes) {
+            super("Payroll parameters not confirmed yet ([À VÉRIFIER]): " + String.join(", ", codes)
+                    + ". The calculation is refused until an official source fills them in.");
+            this.codes = codes;
+        }
+
+        public List<String> codes() {
+            return codes;
+        }
+    }
+
+    private final LocalDate date;
+    private final Map<String, BigDecimal> values;
+    private final Map<String, List<Step>> scales;
+    private final Set<String> missing = new LinkedHashSet<>();
+
+    public PayrollParameters(LocalDate date, Map<String, BigDecimal> values, Map<String, List<Step>> scales) {
+        this.date = date;
+        this.values = new LinkedHashMap<>(values);
+        this.scales = new LinkedHashMap<>();
+        scales.forEach((k, v) -> this.scales.put(k, List.copyOf(v)));
+    }
+
+    public LocalDate date() {
+        return date;
+    }
+
+    /** The value, or zero when it is missing (recorded: {@link #check()} will refuse). */
+    public BigDecimal get(String code) {
+        BigDecimal v = values.get(code);
+        if (v == null) {
+            missing.add(code);
+            return BigDecimal.ZERO;
+        }
+        return v;
+    }
+
+    /** The value or null, without recording it as missing: for references that only raise warnings. */
+    public BigDecimal optional(String code) {
+        return values.get(code);
+    }
+
+    /** The scale's rows, or an empty list when one of them is incomplete (recorded as missing). */
+    public List<Step> scale(String code) {
+        List<Step> rows = scales.get(code);
+        boolean needsLower = !OVERTIME_SCALE.equals(code);
+        if (rows == null || rows.isEmpty() || rows.stream().anyMatch(s -> !s.complete(needsLower))) {
+            missing.add(code);
+            return List.of();
+        }
+        return rows;
+    }
+
+    /** Clears what was recorded as missing, before a new calculation. */
+    public void reset() {
+        missing.clear();
+    }
+
+    public List<String> missing() {
+        return new ArrayList<>(missing);
+    }
+
+    /** Refuses when anything asked for was missing. */
+    public void check() {
+        if (!missing.isEmpty()) throw new MissingParameterException(missing());
+    }
+
+    public Map<String, BigDecimal> values() {
+        return Map.copyOf(values.entrySet().stream().filter(e -> e.getValue() != null)
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue)));
+    }
+
+    public Map<String, List<Step>> scales() {
+        return scales;
+    }
+}

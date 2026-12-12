@@ -1,0 +1,304 @@
+package com.bento.crm.payroll;
+
+import com.bento.crm.common.context.TenantContext;
+import com.bento.crm.common.exception.ResourceNotFoundException;
+import com.lowagie.text.Document;
+import com.lowagie.text.Element;
+import com.lowagie.text.Font;
+import com.lowagie.text.FontFactory;
+import com.lowagie.text.PageSize;
+import com.lowagie.text.Paragraph;
+import com.lowagie.text.Phrase;
+import com.lowagie.text.Rectangle;
+import com.lowagie.text.pdf.PdfPCell;
+import com.lowagie.text.pdf.PdfPTable;
+import com.lowagie.text.pdf.PdfWriter;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+import java.awt.Color;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.text.DecimalFormat;
+import java.text.DecimalFormatSymbols;
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
+import java.time.format.TextStyle;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+/**
+ * The bulletin de paie in French (OpenPDF, already used for invoices): the employer (name, address, CNSS number),
+ * the employee (name, CIN, CNSS number, job, hire date, family situation), the period, every gain, every deduction
+ * with its base and rate, the net pay and the payment date, and the employer contributions for information.
+ */
+@Service
+@RequiredArgsConstructor
+public class PayslipPdfService {
+
+    private static final Color INK = new Color(15, 23, 42);
+    private static final Color MUTED = new Color(100, 116, 139);
+    private static final Color RULE = new Color(226, 232, 240);
+    private static final Color BAND = new Color(248, 250, 252);
+    private static final Font TITLE = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 15, INK);
+    private static final Font BOLD = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 8.5f, INK);
+    private static final Font BODY = FontFactory.getFont(FontFactory.HELVETICA, 8.5f, Color.DARK_GRAY);
+    private static final Font SMALL = FontFactory.getFont(FontFactory.HELVETICA, 7.5f, MUTED);
+    private static final Font NET = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 12, INK);
+    private static final Locale FR = Locale.FRANCE;
+    private static final Map<String, String> MARITAL = Map.of("SINGLE", "Célibataire", "MARRIED", "Marié(e)",
+            "DIVORCED", "Divorcé(e)", "WIDOWED", "Veuf(ve)");
+    private static final Map<String, String> WARNINGS = Map.of("BELOW_SMIG", "salaire de base inférieur au SMIG",
+            "CHECK_EXEMPTION", "contrat pouvant bénéficier d'exonérations : à vérifier",
+            "MISSING_CIN", "CIN manquante", "MISSING_CNSS_NUMBER", "n° CNSS manquant");
+
+    private final JdbcTemplate jdbc;
+    private final PayrollCalcService calcs;
+
+    record Employer(String name, String address, String cnss) {}
+
+    public record File(String name, byte[] content) {}
+
+    /** One payslip of the run. */
+    public File payslip(UUID runId, UUID payslipId) {
+        UUID orgId = TenantContext.getCurrentOrganizationId();
+        PayrollDtos.CalcRun run = calcs.get(runId);
+        PayrollDtos.CalcPayslip slip = run.payslips().stream().filter(p -> p.id().equals(payslipId)).findFirst()
+                .orElseThrow(() -> new ResourceNotFoundException("Payslip not found"));
+        return new File(fileName(run, slip), render(employer(orgId), run, slip));
+    }
+
+    /** Every payslip of the run in one ZIP. */
+    public File zip(UUID runId) {
+        UUID orgId = TenantContext.getCurrentOrganizationId();
+        PayrollDtos.CalcRun run = calcs.get(runId);
+        Employer employer = employer(orgId);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(out)) {
+            for (PayrollDtos.CalcPayslip slip : run.payslips()) {
+                zip.putNextEntry(new ZipEntry(fileName(run, slip)));
+                zip.write(render(employer, run, slip));
+                zip.closeEntry();
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("The payslips could not be zipped", e);
+        }
+        return new File("bulletins-de-paie-" + run.period() + ".zip", out.toByteArray());
+    }
+
+    private Employer employer(UUID orgId) {
+        List<Employer> t = jdbc.query("""
+                SELECT COALESCE(NULLIF(t.legal_name, ''), o.name) AS name, t.address, t.cnss
+                FROM organization o LEFT JOIN invoice_template t ON t.organization_id = o.id AND t.deleted_at IS NULL
+                WHERE o.id = ?
+                """, (rs, i) -> new Employer(rs.getString("name"), rs.getString("address"), rs.getString("cnss")), orgId);
+        return t.isEmpty() ? new Employer("", null, null) : t.get(0);
+    }
+
+    static String fileName(PayrollDtos.CalcRun run, PayrollDtos.CalcPayslip slip) {
+        String name = java.text.Normalizer.normalize(slip.employeeName(), java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "").replaceAll("[^A-Za-z0-9]+", "-").replaceAll("(^-|-$)", "").toLowerCase(Locale.ROOT);
+        return "bulletin-" + run.period() + "-" + name + "-" + slip.id().toString().substring(0, 4) + ".pdf";
+    }
+
+    byte[] render(Employer employer, PayrollDtos.CalcRun run, PayrollDtos.CalcPayslip s) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        Document doc = new Document(PageSize.A4, 36, 36, 36, 36);
+        PdfWriter.getInstance(doc, out);
+        doc.open();
+        YearMonth month = YearMonth.parse(run.period());
+        String periodLabel = month.getMonth().getDisplayName(TextStyle.FULL, FR) + " " + month.getYear();
+
+        PdfPTable head = new PdfPTable(new float[]{1.2f, 1f});
+        head.setWidthPercentage(100);
+        PdfPCell left = cell(null, Rectangle.NO_BORDER);
+        left.addElement(new Paragraph("BULLETIN DE PAIE", TITLE));
+        left.addElement(new Paragraph("Période : " + capitalize(periodLabel) + " (du " + date(month.atDay(1)) + " au "
+                + date(month.atEndOfMonth()) + ")", BODY));
+        left.addElement(new Paragraph("Date de paiement : " + date(run.paymentDate()), BODY));
+        head.addCell(left);
+        PdfPCell right = cell(null, Rectangle.BOX);
+        right.setBorderColor(RULE);
+        right.setPadding(6);
+        right.addElement(new Paragraph("EMPLOYEUR", SMALL));
+        right.addElement(new Paragraph(nz(employer.name()), BOLD));
+        if (employer.address() != null) right.addElement(new Paragraph(employer.address(), BODY));
+        right.addElement(new Paragraph("N° d'affiliation CNSS : " + orMissing(employer.cnss()), BODY));
+        head.addCell(right);
+        doc.add(head);
+        doc.add(spacer());
+
+        PdfPTable who = new PdfPTable(new float[]{1, 1, 1, 1});
+        who.setWidthPercentage(100);
+        info(who, "Salarié", s.employeeName());
+        info(who, "Emploi", nz(s.jobTitle()));
+        info(who, "CIN", orMissing(s.cin()));
+        info(who, "N° d'immatriculation CNSS", orMissing(s.cnssNumber()));
+        info(who, "Date d'embauche", date(s.hireDate()));
+        info(who, "Ancienneté", s.seniorityYears() + " an(s)");
+        info(who, "Situation de famille", MARITAL.getOrDefault(s.maritalStatus() == null ? "" : s.maritalStatus(), "Non renseignée"));
+        info(who, "Personnes à charge (IR)", String.valueOf(s.dependents()));
+        info(who, "Contrat", nz(s.contractType()));
+        info(who, "Salaire de base mensuel", amount(s.baseSalary()));
+        info(who, "Jours rémunérés", s.daysWorked() + " / " + s.daysInMonth());
+        info(who, "", "");
+        doc.add(who);
+        doc.add(spacer());
+
+        PdfPTable t = new PdfPTable(new float[]{3.4f, 1.3f, 0.9f, 1.2f, 1.2f});
+        t.setWidthPercentage(100);
+        t.setHeaderRows(1);
+        for (String h : List.of("Rubrique", "Base", "Taux / Nb", "À payer", "À retenir")) {
+            PdfPCell c = cell(new Phrase(h, BOLD), Rectangle.BOTTOM);
+            c.setBackgroundColor(BAND);
+            if (!h.equals("Rubrique")) c.setHorizontalAlignment(Element.ALIGN_RIGHT);
+            t.addCell(c);
+        }
+        for (PayrollDtos.PayslipLine l : s.lines()) {
+            switch (l.code()) {
+                case "GROSS", "NET_TAXABLE", "NET_PAY" -> total(t, l.label(), l.amount());
+                case "PRO_EXPENSES", "IR_BEFORE_FAMILY", "FAMILY_DEDUCTION" -> row(t, l, null, null, true);
+                default -> {
+                    if (PayrollEngine.GAIN.equals(l.section())) row(t, l, l.amount(), null, false);
+                    else if (PayrollEngine.DEDUCTION.equals(l.section())) row(t, l, null, l.amount(), false);
+                }
+            }
+        }
+        doc.add(t);
+        doc.add(spacer());
+
+        PdfPTable net = new PdfPTable(new float[]{3, 1});
+        net.setWidthPercentage(100);
+        PdfPCell nl = cell(new Phrase("NET À PAYER", NET), Rectangle.BOX);
+        nl.setBorderColor(INK);
+        nl.setPadding(8);
+        net.addCell(nl);
+        PdfPCell nv = cell(new Phrase(amount(s.netPay()) + " MAD", NET), Rectangle.BOX);
+        nv.setBorderColor(INK);
+        nv.setPadding(8);
+        nv.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        net.addCell(nv);
+        doc.add(net);
+        doc.add(spacer());
+
+        PdfPTable er = new PdfPTable(new float[]{3.4f, 1.3f, 0.9f, 1.2f});
+        er.setWidthPercentage(100);
+        PdfPCell erh = cell(new Phrase("Cotisations patronales (pour information)", BOLD), Rectangle.BOTTOM);
+        erh.setColspan(4);
+        erh.setBackgroundColor(BAND);
+        er.addCell(erh);
+        for (PayrollDtos.PayslipLine l : s.lines()) {
+            if (!PayrollEngine.EMPLOYER.equals(l.section())) continue;
+            er.addCell(cell(new Phrase(l.label(), BODY), Rectangle.BOTTOM));
+            er.addCell(right(l.base() == null ? "" : amount(l.base()), BODY));
+            er.addCell(right(rate(l.rate()), BODY));
+            er.addCell(right(amount(l.amount()), BODY));
+        }
+        PdfPCell tl = cell(new Phrase("Total charges patronales", BOLD), Rectangle.NO_BORDER);
+        tl.setColspan(3);
+        er.addCell(tl);
+        er.addCell(right(amount(s.employerTotal()), BOLD));
+        doc.add(er);
+
+        if (!s.warnings().isEmpty()) {
+            doc.add(spacer());
+            doc.add(new Paragraph("À vérifier : " + String.join(" ; ", s.warnings().stream().map(w -> WARNINGS.getOrDefault(w, w)).toList()),
+                    SMALL));
+        }
+        doc.add(spacer());
+        doc.add(new Paragraph("Les frais professionnels, le net imposable et l'IR brut sont indiqués pour le calcul de l'impôt et ne "
+                + "s'ajoutent pas au net. Bulletin établi par Bento" + (run.validatedAt() == null ? " (BROUILLON, non validé)" : "")
+                + ". Dans votre intérêt, conservez ce bulletin sans limitation de durée.", SMALL));
+        doc.close();
+        return out.toByteArray();
+    }
+
+    private static void row(PdfPTable t, PayrollDtos.PayslipLine l, BigDecimal gain, BigDecimal deduction, boolean info) {
+        Font f = info ? SMALL : BODY;
+        t.addCell(cell(new Phrase(l.label() + (info ? " (pour mémoire : " + amount(l.amount()) + ")" : ""), f), Rectangle.BOTTOM));
+        t.addCell(right(l.base() == null ? "" : amount(l.base()), f));
+        t.addCell(right(l.rate() != null ? rate(l.rate()) : l.quantity() != null ? plain(l.quantity()) : "", f));
+        t.addCell(right(gain == null ? "" : amount(gain), f));
+        t.addCell(right(deduction == null ? "" : amount(deduction), f));
+    }
+
+    private static void total(PdfPTable t, String label, BigDecimal amount) {
+        PdfPCell c = cell(new Phrase(label, BOLD), Rectangle.BOTTOM);
+        c.setColspan(3);
+        c.setBackgroundColor(BAND);
+        t.addCell(c);
+        PdfPCell v = right(amount(amount), BOLD);
+        v.setColspan(2);
+        v.setBackgroundColor(BAND);
+        t.addCell(v);
+    }
+
+    private static void info(PdfPTable t, String label, String value) {
+        PdfPCell c = cell(null, Rectangle.NO_BORDER);
+        c.setPaddingBottom(4);
+        c.addElement(new Paragraph(label, SMALL));
+        c.addElement(new Paragraph(value, BODY));
+        t.addCell(c);
+    }
+
+    private static PdfPCell cell(Phrase p, int border) {
+        PdfPCell c = p == null ? new PdfPCell() : new PdfPCell(p);
+        c.setBorder(border);
+        c.setBorderColor(RULE);
+        c.setPadding(4);
+        return c;
+    }
+
+    private static PdfPCell right(String text, Font f) {
+        PdfPCell c = cell(new Phrase(text, f), Rectangle.BOTTOM);
+        c.setHorizontalAlignment(Element.ALIGN_RIGHT);
+        return c;
+    }
+
+    private static Paragraph spacer() {
+        Paragraph p = new Paragraph(" ", SMALL);
+        p.setSpacingAfter(2);
+        return p;
+    }
+
+    static String amount(BigDecimal v) {
+        DecimalFormatSymbols sy = new DecimalFormatSymbols(FR);
+        sy.setGroupingSeparator(' ');
+        return new DecimalFormat("#,##0.00", sy).format(v == null ? BigDecimal.ZERO : v.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    private static String rate(BigDecimal r) {
+        if (r == null) return "";
+        BigDecimal pct = r.multiply(new BigDecimal("100")).stripTrailingZeros();
+        return (pct.scale() < 0 ? pct.setScale(0) : pct).toPlainString().replace('.', ',') + " %";
+    }
+
+    private static String plain(BigDecimal v) {
+        BigDecimal s = v.stripTrailingZeros();
+        return (s.scale() < 0 ? s.setScale(0) : s).toPlainString().replace('.', ',');
+    }
+
+    private static String date(LocalDate d) {
+        return d == null ? "" : d.format(DateTimeFormatter.ofPattern("dd/MM/yyyy"));
+    }
+
+    private static String nz(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String orMissing(String s) {
+        return s == null || s.isBlank() ? "non renseigné" : s;
+    }
+
+    private static String capitalize(String s) {
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+}
