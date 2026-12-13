@@ -26,6 +26,17 @@ public class CreateInvoiceRequest {
 
     private UUID dealId;
 
+    /** The project; left out keeps the current one (or takes the deal's), null clears it. */
+    private UUID missionId;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean missionIdPresent;
+
+    public void setMissionId(UUID missionId) {
+        this.missionId = missionId;
+        this.missionIdPresent = true;
+    }
+
     private UUID purchaseOrderId;
 
     @NotNull

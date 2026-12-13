@@ -120,10 +120,10 @@ class LedgerPhase3PartCTest extends IntegrationTestBase {
         assertThat(json(get("/missions?dealId=" + deal), token, null, 200)).hasSize(1);
         assertThat(json(get("/missions?dealId=" + UUID.randomUUID()), token, null, 200)).isEmpty();
 
-        // Creating a mission creates no cost center: only the six seeded ones exist.
+        // The project is a cost center of its own (PRJ-…), beside the six seeded ones.
         JsonNode centers = json(get("/ledger/cost-centers"), token, null, 200);
-        assertThat(centers).hasSize(6);
-        centers.forEach(c -> assertThat(c.get("code").asText()).doesNotStartWith("PRJ"));
+        assertThat(centers).hasSize(7);
+        assertThat(centers.findValuesAsText("code").stream().filter(c -> c.startsWith("PRJ-")).count()).isEqualTo(1);
         String prod = null;
         for (JsonNode c : centers) if ("PROD".equals(c.get("code").asText())) prod = c.get("id").asText();
 
@@ -156,7 +156,8 @@ class LedgerPhase3PartCTest extends IntegrationTestBase {
         JsonNode s = json(get("/missions/" + mission + "/summary"), token, null, 200);
         assertThat(s.get("missionId").asText()).isEqualTo(mission);
         assertThat(s.get("dealId").asText()).isEqualTo(deal);
-        assertThat(s.has("costCenterId")).isFalse();
+        String projectCenter = s.get("costCenterId").asText();
+        assertThat(projectCenter).isNotBlank();
         assertThat(s.get("quoted").decimalValue()).isEqualByComparingTo("10000");
         assertThat(s.get("invoiced").decimalValue()).isEqualByComparingTo("8000");
         assertThat(s.get("advances").decimalValue()).isEqualByComparingTo("0");
@@ -183,7 +184,7 @@ class LedgerPhase3PartCTest extends IntegrationTestBase {
                            {"description": "Frais 2", "qty": 1, "unitPrice": 200, "costCenterId": "%s", "missionId": "%s"}]}
                 """.formatted(vendor, LocalDate.now(), legacy, legacy, mission), 201);
         s = json(get("/missions/" + mission + "/summary"), token, null, 200);
-        assertThat(s.get("costCenterId").asText()).isEqualTo(legacy);
+        assertThat(s.get("costCenterId").asText()).isEqualTo(projectCenter).isNotEqualTo(legacy);
         assertThat(s.get("costsTotal").decimalValue()).isEqualByComparingTo("3700");
         assertThat(s.get("margin").decimalValue()).isEqualByComparingTo("4300");
         Map<String, BigDecimal> byCc = new HashMap<>();
@@ -208,24 +209,23 @@ class LedgerPhase3PartCTest extends IntegrationTestBase {
         assertThat(tb.get("rows")).hasSize(1);
         assertThat(tb.get("totals").get("periodDebit").decimalValue()).isEqualByComparingTo("3200");
 
-        // A mission can be linked to a deal by hand too.
-        JsonNode other = json(post("/missions"), token, "{\"partnerId\": \"" + customer + "\", \"name\": \"Suivi\", \"dealId\": \""
-                + deal + "\"}", 201).get("mission");
-        assertThat(other.get("dealId").asText()).isEqualTo(deal);
-        assertThat(json(get("/deals/" + deal), token, null, 200).get("missionIds")).hasSize(2);
+        // One project per deal: a second one on the same deal is refused.
+        json(post("/missions"), token, "{\"partnerId\": \"" + customer + "\", \"name\": \"Suivi\", \"dealId\": \""
+                + deal + "\"}", 400);
+        assertThat(json(get("/deals/" + deal), token, null, 200).get("missionIds")).hasSize(1);
         json(post("/missions"), token, "{\"partnerId\": \"" + customer + "\", \"name\": \"X\", \"dealId\": \"" + UUID.randomUUID()
                 + "\"}", 404);
-        // A second mission from the same deal creates no cost center either.
-        json(post("/deals/" + deal + "/mission"), token, null, 201);
-        assertThat(json(get("/ledger/cost-centers"), token, null, 200)).hasSize(7);
-        // A deal with several missions fills no mission from the deal alone.
+        // Asking again for the deal's project gives the same one, and no new cost center.
+        assertThat(json(post("/deals/" + deal + "/mission"), token, null, 201).get("id").asText()).isEqualTo(mission);
+        assertThat(json(get("/ledger/cost-centers"), token, null, 200)).hasSize(8);
+        // A bill line naming the deal takes the deal's project.
         String byDeal = json(post("/invoices"), token, """
                 {"type": "VENDOR", "partnerId": "%s", "status": "SENT", "invoiceDate": "%s", "invoiceNumber": "F-79",
                  "lines": [{"description": "Frais", "qty": 1, "unitPrice": 100, "dealId": "%s"}]}
                 """.formatted(vendor, LocalDate.now(), deal), 201).get("id").asText();
         for (JsonNode l : live(token, "BILL", byDeal).get("lines")) {
             if (l.get("accountCode").asText().equals("6125")) {
-                assertThat(l.has("missionId")).isFalse();
+                assertThat(l.get("missionId").asText()).isEqualTo(mission);
                 assertThat(l.get("customerId").asText()).isEqualTo(customer);
             }
         }

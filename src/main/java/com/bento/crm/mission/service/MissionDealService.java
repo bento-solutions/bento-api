@@ -37,29 +37,52 @@ public class MissionDealService {
     private final MissionService missionService;
     private final MissionRepository missionRepository;
     private final JdbcTemplate jdbc;
+    private final ProjectLinks projectLinks;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
     }
 
     /**
-     * A PLANNED mission for the deal (its title, partner and amount before VAT as the fee). No cost
-     * center: costs reach the mission through the Mission dimension of expenses and bill lines.
+     * The deal's project: the one it has, else a new PLANNED one (the deal's title, customer and amount
+     * before VAT as the fee) with its own cost center. One project per deal.
      */
     @Transactional
     public MissionDtos.Detail createFromDeal(UUID dealId) {
         UUID orgId = org();
-        List<Map<String, Object>> rows = jdbc.queryForList("SELECT d.partner_id, d.title, " + DEAL_BASE
-                + " AS base FROM deal d WHERE d.organization_id = ? AND d.id = ? AND d.deleted_at IS NULL", orgId, dealId);
-        if (rows.isEmpty()) throw new ResourceNotFoundException("Deal not found");
-        Map<String, Object> d = rows.get(0);
-        BigDecimal base = d.get("base") == null ? null : ((BigDecimal) d.get("base")).max(BigDecimal.ZERO)
-                .setScale(2, RoundingMode.HALF_UP);
-        String title = (String) d.get("title");
-        MissionDtos.Detail created = missionService.create(new MissionDtos.MissionRequest((UUID) d.get("partner_id"),
-                title == null || title.isBlank() ? "Mission" : title, null, Mission.Status.PLANNED, null, null,
-                base, null, dealId));
-        return missionService.get(created.mission().id());
+        Long n = jdbc.queryForObject("SELECT count(*) FROM deal WHERE organization_id = ? AND id = ? AND deleted_at IS NULL",
+                Long.class, orgId, dealId);
+        if (n == null || n == 0) throw new ResourceNotFoundException("Deal not found");
+        UUID id = ensureForDeal(orgId, dealId);
+        if (id == null) throw new IllegalArgumentException("The deal needs a customer before it can have a project");
+        return missionService.get(id);
+    }
+
+    /**
+     * Makes sure a deal has its project (when the deal has a customer), gives the project its cost center, and
+     * puts the deal's invoices, tasks and tickets that have no project under it. Returns the project, or null.
+     */
+    @Transactional
+    public UUID ensureForDeal(UUID orgId, UUID dealId) {
+        UUID id = projectLinks.ofDeal(orgId, dealId);
+        if (id == null) {
+            List<UUID> made = jdbc.queryForList("INSERT INTO mission (organization_id, partner_id, name, status, fee_amount, deal_id)"
+                    + " SELECT d.organization_id, d.partner_id, LEFT(COALESCE(NULLIF(TRIM(d.title), ''), 'Projet'), 160), 'PLANNED',"
+                    + " GREATEST(" + DEAL_BASE + ", 0), d.id FROM deal d"
+                    + " WHERE d.organization_id = ? AND d.id = ? AND d.deleted_at IS NULL AND d.partner_id IS NOT NULL"
+                    + " ON CONFLICT (organization_id, deal_id) WHERE deal_id IS NOT NULL AND deleted_at IS NULL DO NOTHING"
+                    + " RETURNING id", UUID.class, orgId, dealId);
+            id = made.isEmpty() ? projectLinks.ofDeal(orgId, dealId) : made.get(0);
+        }
+        if (id == null) return null;
+        String name = jdbc.queryForObject("SELECT name FROM mission WHERE id = ?", String.class, id);
+        projectLinks.ensureCostCenter(orgId, id, name);
+        jdbc.update("UPDATE invoice SET mission_id = ? WHERE organization_id = ? AND deal_id = ? AND mission_id IS NULL", id, orgId, dealId);
+        jdbc.update("UPDATE task SET mission_id = ? WHERE organization_id = ? AND related_entity_type = 'DEAL'"
+                + " AND related_entity_id = ? AND mission_id IS NULL", id, orgId, dealId);
+        jdbc.update("UPDATE ticket SET mission_id = ? WHERE organization_id = ? AND related_entity_type = 'DEAL'"
+                + " AND related_entity_id = ? AND mission_id IS NULL", id, orgId, dealId);
+        return id;
     }
 
     @Transactional(readOnly = true)
@@ -104,12 +127,13 @@ public class MissionDealService {
         // Customer invoices of the deal: invoices and advances count, credit notes come off.
         BigDecimal invoiced = ZERO;
         BigDecimal advances = ZERO;
-        if (dealId != null) {
+        {
             for (Map<String, Object> i : jdbc.queryForList("""
                     SELECT id, invoice_number, invoice_date, kind, status, COALESCE(subtotal, 0) AS subtotal FROM invoice
-                    WHERE organization_id = ? AND deal_id = ? AND type = 'CUSTOMER' AND deleted_at IS NULL AND status <> 'DRAFT'
+                    WHERE organization_id = ? AND type = 'CUSTOMER' AND deleted_at IS NULL AND status <> 'DRAFT'
+                      AND (mission_id = ? OR (CAST(? AS uuid) IS NOT NULL AND deal_id = CAST(? AS uuid)))
                     ORDER BY invoice_date, created_at
-                    """, orgId, dealId)) {
+                    """, orgId, missionId, dealId, dealId)) {
                 String kind = (String) i.get("kind");
                 BigDecimal sub = money((BigDecimal) i.get("subtotal")).abs();
                 if ("CREDIT_NOTE".equals(kind)) {
@@ -157,12 +181,12 @@ public class MissionDealService {
         jdbc.query("""
                 SELECT i.id, i.invoice_number, i.invoice_date, i.status, COALESCE(i.subtotal, 0) FROM invoice i
                 WHERE i.organization_id = ? AND i.type = 'VENDOR' AND i.deleted_at IS NULL
-                  AND EXISTS (SELECT 1 FROM jsonb_array_elements(i.lines) l
-                              WHERE l->>'missionId' = ? OR l->>'costCenterId' = ANY(?))
+                  AND (i.mission_id = ? OR EXISTS (SELECT 1 FROM jsonb_array_elements(i.lines) l
+                              WHERE l->>'missionId' = ? OR l->>'costCenterId' = ANY(?)))
                 """, rs -> {
             documents.add(new MissionDtos.DocumentRow("BILL", rs.getObject(1, UUID.class), rs.getString(2),
                     rs.getObject(3, LocalDate.class), money(rs.getBigDecimal(5)), rs.getString(4)));
-        }, orgId, missionId.toString(), costCenters.stream().map(UUID::toString).toArray(String[]::new));
+        }, orgId, missionId, missionId.toString(), costCenters.stream().map(UUID::toString).toArray(String[]::new));
         jdbc.query("""
                 SELECT id, reference, expense_date, amount - COALESCE(vat_amount, 0) FROM expense
                 WHERE organization_id = ? AND deleted_at IS NULL AND (mission_id = ? OR cost_center_id = ANY(?))

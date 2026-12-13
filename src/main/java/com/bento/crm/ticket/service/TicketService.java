@@ -39,6 +39,7 @@ public class TicketService {
     private final TaskService taskService;
     private final CategoryService categoryService;
     private final ApplicationEventPublisher eventPublisher;
+    private final com.bento.crm.mission.service.ProjectLinks projectLinks;
     private final com.bento.crm.ticket.repository.TicketCommentRepository ticketCommentRepository;
 
     @Transactional
@@ -80,13 +81,20 @@ public class TicketService {
      */
     public Page<Ticket> listTickets(RelatedEntityType relatedEntityType, UUID relatedEntityId,
                                      String assignedToUserId, Pageable pageable) {
-        if (relatedEntityType == null && relatedEntityId == null && assignedToUserId == null) {
+        return listTickets(relatedEntityType, relatedEntityId, assignedToUserId, null, pageable);
+    }
+
+    /** As above, also narrowed to one project when {@code missionId} is set. */
+    public Page<Ticket> listTickets(RelatedEntityType relatedEntityType, UUID relatedEntityId,
+                                     String assignedToUserId, UUID missionId, Pageable pageable) {
+        if (relatedEntityType == null && relatedEntityId == null && assignedToUserId == null && missionId == null) {
             return listTickets(pageable);
         }
         UUID orgId = TenantContext.getCurrentOrganizationId();
         Specification<Ticket> spec = EntityLinkSpecifications.<Ticket>inOrganization(orgId)
                 .and(EntityLinkSpecifications.relatedTo(relatedEntityType, relatedEntityId))
                 .and(AssignmentSpecifications.assignedTo(assignedToUserId));
+        if (missionId != null) spec = spec.and((root, q, cb) -> cb.equal(root.get("missionId"), missionId));
         return ticketRepository.findAll(spec, pageable);
     }
 
@@ -203,6 +211,8 @@ public class TicketService {
         ticket.setCategoryId(categoryService.requireId(request.getCategoryId()));
         ticket.setRelatedEntity(resolveLink(request));
         ticket.setPartnerId(ticket.getRelatedEntity().idOf(RelatedEntityType.PARTNER));
+        ticket.setMissionId(projectLinks.resolve(TenantContext.getCurrentOrganizationId(), request.isMissionIdPresent(),
+                request.getMissionId(), ticket.getMissionId(), ticket.getRelatedEntity().idOf(RelatedEntityType.DEAL), null));
         ticket.setAssignedToUserId(request.getAssignedToUserId());
         ticket.setStatus(request.getStatus());
         ticket.setPriority(request.getPriority());

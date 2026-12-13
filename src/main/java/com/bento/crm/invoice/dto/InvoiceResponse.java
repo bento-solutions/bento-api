@@ -24,6 +24,7 @@ public class InvoiceResponse {
     private Invoice.InvoiceType type;
     private UUID partnerId;
     private UUID dealId;
+    private UUID missionId;
     private UUID purchaseOrderId;
     private Invoice.Status status;
     private String invoiceNumber;
@@ -88,6 +89,7 @@ public class InvoiceResponse {
                 .type(invoice.getType())
                 .partnerId(invoice.getPartnerId())
                 .dealId(invoice.getDealId())
+                .missionId(invoice.getMissionId())
                 .purchaseOrderId(invoice.getPurchaseOrderId())
                 .status(invoice.getStatus())
                 .invoiceNumber(invoice.getInvoiceNumber())

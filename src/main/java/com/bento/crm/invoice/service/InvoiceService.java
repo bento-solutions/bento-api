@@ -34,6 +34,7 @@ public class InvoiceService {
     private final com.bento.crm.ledger.service.VatDeterminationService vatDetermination;
     private final com.bento.crm.payment.service.PaymentService paymentService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final com.bento.crm.mission.service.ProjectLinks projectLinks;
 
     /** Moroccan standard VAT, applied when the client sends lines but no tax breakdown. */
     static final BigDecimal DEFAULT_VAT_RATE = new BigDecimal("0.20");
@@ -513,6 +514,9 @@ public class InvoiceService {
         invoice.setType(request.getType());
         invoice.setPartnerId(request.getPartnerId());
         invoice.setDealId(request.getDealId());
+        // The invoice's project: the one chosen, else the one it had, else its deal's.
+        invoice.setMissionId(projectLinks.resolve(invoice.getOrganizationId(), request.isMissionIdPresent(),
+                request.getMissionId(), invoice.getMissionId(), request.getDealId(), null));
         invoice.setPurchaseOrderId(request.getPurchaseOrderId());
         invoice.setStatus(request.getStatus());
         // A save that leaves the number out keeps the one the invoice has.
@@ -783,6 +787,7 @@ public class InvoiceService {
         cn.setKind(Invoice.Kind.CREDIT_NOTE);
         cn.setPartnerId(original.getPartnerId());
         cn.setDealId(original.getDealId());
+        cn.setMissionId(original.getMissionId());
         cn.setSourceProposalId(original.getSourceProposalId());
         cn.setCreditedInvoiceId(original.getId());
         cn.setCreditReason(r.reason().trim());

@@ -363,6 +363,11 @@ public class LedgerAutoPostingService {
             }
         }
         DimensionResolver dimensions = new DimensionResolver(orgId);
+        // An invoice of a project posts on the project's cost center, unless a line names its own.
+        UUID projectCostCenter = inv.getMissionId() == null ? null : jdbc.queryForList(
+                "SELECT id FROM ledger_cost_center WHERE organization_id = ? AND mission_id = ? AND deleted_at IS NULL"
+                        + " AND is_active ORDER BY created_at LIMIT 1", UUID.class, orgId, inv.getMissionId())
+                .stream().findFirst().orElse(null);
         Map<NetKey, BigDecimal> nets = new LinkedHashMap<>();
         Map<UUID, Map<String, Object>> products = new HashMap<>();
         if (inv.getLines() != null) {
@@ -373,6 +378,7 @@ public class LedgerAutoPostingService {
                 if (qty == null || price == null) continue;
                 BigDecimal net = qty.multiply(price);
                 UUID costCenter = uuid(line.get("costCenterId"), "cost center");
+                if (costCenter == null) costCenter = projectCostCenter;
                 NetKey key;
                 UUID assetAccount = customer || advance ? null : fixedAssetAccount(orgId, line.get("fixedAssetId"));
                 if (advance) {
@@ -385,7 +391,8 @@ public class LedgerAutoPostingService {
                     LedgerPostingSetupService.GeneralRow g = s.general(businessGroup, productGroup);
                     UUID account = customer ? g.salesAccountId() : g.purchaseAccountId();
                     Dimensions dims = customer ? Dimensions.NONE : dimensions.forExpenseLine(account,
-                            uuid(line.get("missionId"), "mission"), uuid(line.get("dealId"), "deal"),
+                            line.get("missionId") != null ? uuid(line.get("missionId"), "mission") : inv.getMissionId(),
+                            uuid(line.get("dealId"), "deal"),
                             uuid(line.get("customerId"), "customer"), uuid(line.get("vendorId"), "vendor"), partnerId);
                     key = new NetKey(account, null, costCenter, dims);
                 }

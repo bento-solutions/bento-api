@@ -35,6 +35,10 @@ public class Invoice extends BaseTenantEntity {
     @Column(columnDefinition = "uuid")
     private UUID dealId;
 
+    /** The project (mission) this record belongs to. */
+    @Column(columnDefinition = "uuid")
+    private UUID missionId;
+
     @Column(columnDefinition = "uuid")
     private UUID purchaseOrderId;
 

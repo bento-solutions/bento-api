@@ -38,6 +38,7 @@ public class TaskService {
     private final TicketRepository ticketRepository;
     private final CategoryService categoryService;
     private final ApplicationEventPublisher eventPublisher;
+    private final com.bento.crm.mission.service.ProjectLinks projectLinks;
 
     @Transactional
     public Task createTask(CreateTaskRequest request) {
@@ -71,13 +72,20 @@ public class TaskService {
      */
     public Page<Task> listTasks(RelatedEntityType relatedEntityType, UUID relatedEntityId,
                                  String assignedToUserId, Pageable pageable) {
-        if (relatedEntityType == null && relatedEntityId == null && assignedToUserId == null) {
+        return listTasks(relatedEntityType, relatedEntityId, assignedToUserId, null, pageable);
+    }
+
+    /** As above, also narrowed to one project when {@code missionId} is set. */
+    public Page<Task> listTasks(RelatedEntityType relatedEntityType, UUID relatedEntityId,
+                                 String assignedToUserId, UUID missionId, Pageable pageable) {
+        if (relatedEntityType == null && relatedEntityId == null && assignedToUserId == null && missionId == null) {
             return listTasks(pageable);
         }
         UUID orgId = TenantContext.getCurrentOrganizationId();
         Specification<Task> spec = EntityLinkSpecifications.<Task>inOrganization(orgId)
                 .and(EntityLinkSpecifications.relatedTo(relatedEntityType, relatedEntityId))
                 .and(AssignmentSpecifications.assignedTo(assignedToUserId));
+        if (missionId != null) spec = spec.and((root, q, cb) -> cb.equal(root.get("missionId"), missionId));
         return taskRepository.findAll(spec, pageable);
     }
 
@@ -140,6 +148,9 @@ public class TaskService {
         EntityLink link = request.toEntityLink();
         task.setRelatedEntity(link);
         task.setCategoryId(resolveCategoryId(link, request.getCategoryId()));
+        // A task belongs to the project chosen, else to its deal's or its ticket's project.
+        task.setMissionId(projectLinks.resolve(TenantContext.getCurrentOrganizationId(), request.isMissionIdPresent(),
+                request.getMissionId(), task.getMissionId(), link.idOf(RelatedEntityType.DEAL), link.idOf(RelatedEntityType.TICKET)));
     }
 
     /**

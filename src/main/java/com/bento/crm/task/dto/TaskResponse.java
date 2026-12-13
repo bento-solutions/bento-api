@@ -26,6 +26,7 @@ public class TaskResponse {
     private UUID categoryId;
     private UUID assignedTeamId;
     private UUID assignedToUserId;
+    private UUID missionId;
     private UUID assignedByUserId;
     private Task.TaskStatus status;
     private Task.Priority priority;
@@ -47,6 +48,7 @@ public class TaskResponse {
                 .categoryId(task.getCategoryId())
                 .assignedTeamId(task.getAssignedTeamId())
                 .assignedToUserId(task.getAssignedToUserId())
+                .missionId(task.getMissionId())
                 .assignedByUserId(task.getAssignedByUserId())
                 .status(task.getStatus())
                 .priority(task.getPriority())

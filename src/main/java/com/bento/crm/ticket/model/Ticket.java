@@ -52,6 +52,10 @@ public class Ticket extends BaseTenantEntity {
     @Column(columnDefinition = "uuid")
     private UUID assignedToUserId;
 
+    /** The project (mission) this record belongs to. */
+    @Column(columnDefinition = "uuid")
+    private UUID missionId;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Status status;

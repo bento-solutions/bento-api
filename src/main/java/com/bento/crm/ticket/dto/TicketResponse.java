@@ -30,6 +30,7 @@ public class TicketResponse {
     private RelatedEntityType relatedEntityType;
     private UUID relatedEntityId;
     private UUID assignedToUserId;
+    private UUID missionId;
     private Ticket.Status status;
     private Ticket.Priority priority;
     private LocalDate deadline;
@@ -59,6 +60,7 @@ public class TicketResponse {
                 .relatedEntityType(link.getRelatedEntityType())
                 .relatedEntityId(link.getRelatedEntityId())
                 .assignedToUserId(ticket.getAssignedToUserId())
+                .missionId(ticket.getMissionId())
                 .status(ticket.getStatus())
                 .priority(ticket.getPriority())
                 .deadline(ticket.getDeadline())
