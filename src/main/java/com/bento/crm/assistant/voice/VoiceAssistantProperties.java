@@ -31,8 +31,17 @@ public class VoiceAssistantProperties {
     private int timeoutSeconds = 120;
     /** Model calls allowed for one request (each tool or screen round is one call; filling a form takes a few). */
     private int maxSteps = 30;
-    /** A conversation idle for longer is forgotten. */
-    private int conversationMinutes = 30;
+    /** How long one request may run in all, across its steps (a long task reads, fills and writes many things). */
+    private int requestMinutes = 20;
+    /** A conversation idle for longer is forgotten. They are kept in the database, so a restart does not lose them. */
+    private int conversationMinutes = 480;
+    /**
+     * A conversation longer than this (in characters, about four per token) drops its oldest
+     * exchanges, so a long working session neither overflows the model nor costs more at each step.
+     */
+    private int maxHistoryChars = 500_000;
+    /** Changes one request may queue for a single confirmation. */
+    private int maxQueuedCalls = 30;
     /** Budget given to an organization until an admin sets its own. */
     private BigDecimal defaultMonthlyBudgetUsd = new BigDecimal("30");
 

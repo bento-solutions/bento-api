@@ -7,6 +7,7 @@ import com.bento.crm.mcp.BentoPurchaseTools;
 import com.bento.crm.mcp.BentoSalesTools;
 import com.bento.crm.mcp.BentoWorkTools;
 import com.bento.crm.mcp.BentoBusinessTools;
+import com.bento.crm.mcp.BentoContextTools;
 import com.bento.crm.mcp.BentoMcpTools;
 import com.bento.crm.mcp.McpCaller;
 import com.fasterxml.jackson.databind.JavaType;
@@ -56,7 +57,9 @@ public class VoiceTools {
             "whatsapp_account_status", "whatsapp_list_conversations", "whatsapp_get_conversation",
             "whatsapp_get_message_status",
             "bank_list_accounts", "bank_read_statement", "bank_unmatched_lines",
-            "quotes_list", "delivery_notes_list", "expenses_list", "purchase_orders_list", "products_list", "ledger_income_statement", "ledger_balance_sheet", "cash_list", "assets_list", "tax_deadlines", "bank_search_lines", "deals_list", "missions_list", "tickets_list", "checklists_list", "drive_search", "automation_list");
+            "quotes_list", "delivery_notes_list", "expenses_list", "purchase_orders_list", "products_list", "ledger_income_statement", "ledger_balance_sheet", "cash_list", "assets_list", "tax_deadlines", "bank_search_lines", "deals_list", "missions_list", "tickets_list", "checklists_list", "drive_search", "automation_list",
+            "crm_partner_overview", "crm_partner_statement", "files_read", "inbound_documents_list", "payments_list",
+            "stock_levels", "campaigns_list");
 
     /** Tools that change data: available only after the person confirmed a proposal naming them. */
     public static final Set<String> WRITE = Set.of(
@@ -65,7 +68,8 @@ public class VoiceTools {
             "files_attach", "tasks_create", "tasks_update", "payroll_save_run",
             "whatsapp_send_message", "whatsapp_cancel_message",
             "bank_import_statement", "bank_match_lines",
-            "quotes_create", "invoices_create_advance", "invoices_from_quote", "invoices_issue", "invoices_create_credit_note", "invoices_send_reminders", "invoices_create_recurring", "delivery_notes_create", "payments_record_received", "payments_record_to_supplier", "expenses_create", "expense_reports_create", "purchase_orders_create", "products_create", "products_update", "ledger_post_entry", "cash_record_entry", "assets_create", "assets_post_depreciation", "bank_ignore_line", "bank_unmatch_line", "bank_set_category", "deals_create", "deals_update", "deals_log_activity", "missions_create", "missions_update", "tickets_create", "tickets_reply", "tickets_close", "checklists_create", "checklists_check_item", "drive_create_folder", "drive_move_file", "automation_create", "automation_set_enabled");
+            "quotes_create", "invoices_create_advance", "invoices_from_quote", "invoices_issue", "invoices_create_credit_note", "invoices_send_reminders", "invoices_create_recurring", "delivery_notes_create", "payments_record_received", "payments_record_to_supplier", "expenses_create", "expense_reports_create", "purchase_orders_create", "products_create", "products_update", "ledger_post_entry", "cash_record_entry", "assets_create", "assets_post_depreciation", "bank_ignore_line", "bank_unmatch_line", "bank_set_category", "deals_create", "deals_update", "deals_log_activity", "missions_create", "missions_update", "tickets_create", "tickets_reply", "tickets_close", "checklists_create", "checklists_check_item", "drive_create_folder", "drive_move_file", "automation_create", "automation_set_enabled",
+            "crm_save_customer_card", "crm_add_contact", "crm_log_activity");
 
     /** Shown in the voice bar while a tool runs. */
     static final Map<String, String> LABELS = Map.ofEntries(
@@ -147,7 +151,17 @@ public class VoiceTools {
             Map.entry("drive_create_folder", "Creating the folder"),
             Map.entry("drive_move_file", "Moving the file"),
             Map.entry("automation_create", "Creating the automation"),
-            Map.entry("automation_set_enabled", "Switching the automation on/off"));
+            Map.entry("automation_set_enabled", "Switching the automation on/off"),
+            Map.entry("crm_partner_overview", "Reading the contact's file"),
+            Map.entry("crm_partner_statement", "Reading the contact's account"),
+            Map.entry("files_read", "Reading the document"),
+            Map.entry("inbound_documents_list", "Looking through received documents"),
+            Map.entry("payments_list", "Looking through payments"),
+            Map.entry("stock_levels", "Checking the stock"),
+            Map.entry("campaigns_list", "Looking up campaigns"),
+            Map.entry("crm_save_customer_card", "Writing the legal identity card"),
+            Map.entry("crm_add_contact", "Adding the contact person"),
+            Map.entry("crm_log_activity", "Logging the activity"));
 
     /** A tool's answer longer than this is cut: the model needs the gist, not megabytes. */
     static final int MAX_RESULT_CHARS = 24_000;
@@ -164,9 +178,9 @@ public class VoiceTools {
 
     public VoiceTools(BentoMcpTools whatsAppAndCrm, BentoBusinessTools business, BentoBankTools bank,
                       BentoSalesTools sales, BentoPurchaseTools purchases, BentoLedgerTools ledger, BentoWorkTools work,
-                      ObjectMapper objectMapper) {
+                      BentoContextTools context, ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        for (Object bean : List.of(whatsAppAndCrm, business, bank, sales, purchases, ledger, work)) {
+        for (Object bean : List.of(whatsAppAndCrm, business, bank, sales, purchases, ledger, work, context)) {
             for (Method method : bean.getClass().getMethods()) {
                 McpTool annotation = method.getAnnotation(McpTool.class);
                 if (annotation == null || !(READ.contains(annotation.name()) || WRITE.contains(annotation.name()))) {
@@ -194,7 +208,67 @@ public class VoiceTools {
         return out;
     }
 
-    public record Result(String content, boolean ok) {
+    /**
+     * @param value the tool's answer as JSON, whole (the text given to the model may be cut); null on failure
+     */
+    public record Result(String content, boolean ok, JsonNode value) {
+        static Result error(String message) {
+            return new Result(message, false, null);
+        }
+    }
+
+    /** A value standing for the id (or another field) of what an earlier queued call will create: "$2.id". */
+    static final java.util.regex.Pattern REFERENCE = java.util.regex.Pattern.compile("^\\$(\\d+)(?:\\.([A-Za-z0-9_.]+))?$");
+
+    /**
+     * Whether these arguments could be passed to the tool: every required one present, each of the
+     * right kind. A reference to an earlier call's result ("$1.id") stands for any value. Returns what
+     * is wrong, in words the model can act on, or null.
+     */
+    public String check(String name, JsonNode args) {
+        Tool tool = tools.get(name);
+        if (tool == null) return "there is no tool called " + name;
+        if (args == null || !args.isObject()) return "the arguments must be a JSON object";
+        java.util.Iterator<String> names = args.fieldNames();
+        while (names.hasNext()) {
+            String given = names.next();
+            if (tool.params().stream().noneMatch(p -> p.name().equals(given))) {
+                return given + " is not an argument of " + name + " (it takes: "
+                        + String.join(", ", tool.params().stream().map(Param::name).toList()) + ")";
+            }
+        }
+        for (Param param : tool.params()) {
+            JsonNode value = args.get(param.name());
+            if (value == null || value.isNull()) {
+                if (param.required()) return param.name() + " is required";
+                continue;
+            }
+            if (value.isTextual() && REFERENCE.matcher(value.asText()).matches()) continue;
+            try {
+                objectMapper.convertValue(withoutReferences(value), objectMapper.getTypeFactory().constructType(param.type()));
+            } catch (IllegalArgumentException e) {
+                return param.name() + " has the wrong type";
+            }
+        }
+        return null;
+    }
+
+    /** The same value with references inside lists and objects swapped for a plain id, so its shape can be checked. */
+    private JsonNode withoutReferences(JsonNode value) {
+        if (value.isTextual() && REFERENCE.matcher(value.asText()).matches()) {
+            return objectMapper.getNodeFactory().textNode("00000000-0000-0000-0000-000000000000");
+        }
+        if (value.isArray()) {
+            ArrayNode copy = objectMapper.createArrayNode();
+            value.forEach(v -> copy.add(withoutReferences(v)));
+            return copy;
+        }
+        if (value.isObject()) {
+            ObjectNode copy = objectMapper.createObjectNode();
+            value.fields().forEachRemaining(e -> copy.set(e.getKey(), withoutReferences(e.getValue())));
+            return copy;
+        }
+        return value;
     }
 
     /**
@@ -202,15 +276,22 @@ public class VoiceTools {
      * (the tool's own message: "not found", "not allowed", "already booked"…), never as an exception.
      */
     public Result call(String name, String argumentsJson, ApiTokenPrincipal caller) {
-        Tool tool = tools.get(name);
-        if (tool == null) {
-            return new Result("Error: there is no tool called " + name, false);
-        }
         JsonNode args;
         try {
             args = argumentsJson == null || argumentsJson.isBlank() ? objectMapper.createObjectNode() : objectMapper.readTree(argumentsJson);
         } catch (Exception e) {
-            return new Result("Error: the arguments were not valid JSON", false);
+            return Result.error("Error: the arguments were not valid JSON");
+        }
+        return call(name, args, caller);
+    }
+
+    public Result call(String name, JsonNode args, ApiTokenPrincipal caller) {
+        Tool tool = tools.get(name);
+        if (tool == null) {
+            return Result.error("Error: there is no tool called " + name);
+        }
+        if (args == null || !args.isObject()) {
+            return Result.error("Error: the arguments must be a JSON object");
         }
         Object[] values = new Object[tool.method().getParameterCount()];
         Parameter[] parameters = tool.method().getParameters();
@@ -224,7 +305,7 @@ public class VoiceTools {
             JsonNode value = args.get(param.name());
             if (value == null || value.isNull()) {
                 if (param.required()) {
-                    return new Result("Error: " + param.name() + " is required", false);
+                    return Result.error("Error: " + param.name() + " is required");
                 }
                 continue;
             }
@@ -232,23 +313,25 @@ public class VoiceTools {
                 JavaType type = objectMapper.getTypeFactory().constructType(param.type());
                 values[i] = objectMapper.convertValue(value, type);
             } catch (IllegalArgumentException e) {
-                return new Result("Error: " + param.name() + " has the wrong type", false);
+                return Result.error("Error: " + param.name() + " has the wrong type");
             }
         }
         try {
             Object out = tool.method().invoke(tool.bean(), values);
-            String json = objectMapper.writeValueAsString(out);
-            return new Result(json.length() > MAX_RESULT_CHARS ? json.substring(0, MAX_RESULT_CHARS) + "…(cut)" : json, true);
+            JsonNode value = objectMapper.valueToTree(out);
+            String json = objectMapper.writeValueAsString(value);
+            return new Result(json.length() > MAX_RESULT_CHARS
+                    ? json.substring(0, MAX_RESULT_CHARS) + "…(cut: narrow the request to see the rest)" : json, true, value);
         } catch (InvocationTargetException e) {
             Throwable cause = e.getCause();
             if (cause instanceof McpCaller.McpToolException) {
-                return new Result("Error: " + cause.getMessage(), false);
+                return Result.error("Error: " + cause.getMessage());
             }
             log.warn("Voice assistant tool {} failed", name, cause);
-            return new Result("Error: Bento could not do this (" + (cause == null ? "unknown" : cause.getClass().getSimpleName()) + ")", false);
+            return Result.error("Error: Bento could not do this (" + (cause == null ? "unknown" : cause.getClass().getSimpleName()) + ")");
         } catch (Exception e) {
             log.warn("Voice assistant tool {} could not be called", name, e);
-            return new Result("Error: Bento could not do this", false);
+            return Result.error("Error: Bento could not do this");
         }
     }
 
@@ -296,6 +379,10 @@ public class VoiceTools {
         if (type instanceof ParameterizedType pt && pt.getRawType() instanceof Class<?> raw && Collection.class.isAssignableFrom(raw)) {
             s.put("type", "array");
             s.set("items", schema(pt.getActualTypeArguments()[0]));
+            return s;
+        }
+        if (type instanceof ParameterizedType pt && pt.getRawType() instanceof Class<?> raw && Map.class.isAssignableFrom(raw)) {
+            s.put("type", "object");
             return s;
         }
         Class<?> c = type instanceof Class<?> k ? k : Object.class;

@@ -83,8 +83,10 @@ public class BentoBusinessTools {
     // --- Partners and vendors ------------------------------------------------------------------
 
     @McpTool(name = "crm_create_partner",
-            description = "Create a contact: a customer, lead or vendor (supplier). Search first with crm_search_partners "
-                    + "so you do not create a duplicate. Returns the new partner.",
+            description = "Create a contact: a customer, lead or vendor (supplier), with everything known about it. "
+                    + "Search first with crm_search_partners so you do not create a duplicate. Its legal identifiers "
+                    + "(ICE, IF, RC) and address go in crm_save_customer_card, its people in crm_add_contact. "
+                    + "Returns the new partner.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
     public BentoMcpTools.PartnerSummary createPartner(
             McpTransportContext context,
@@ -95,8 +97,20 @@ public class BentoBusinessTools {
             @McpToolParam(required = false, description = "Phone, international format if known") String phone,
             @McpToolParam(required = false, description = "City") String city,
             @McpToolParam(required = false, description = "Country (default Morocco)") String country,
-            @McpToolParam(required = false, description = "Notes") String notes) {
+            @McpToolParam(required = false, description = "Notes") String notes,
+            @McpToolParam(required = false, description = "Pipeline stage: NEW, CONTACTED, ATTEMPTED_CONTACT, MEETING_SCHEDULED, QUALIFIED, PROPOSAL_SENT, CONFIRMED, CUSTOMER, LOST or DISQUALIFIED") String stage,
+            @McpToolParam(required = false, description = "Where the contact came from: WEBSITE, TRADE_SHOW, LINKEDIN, CAMPAIGN, REFERRAL, COLD_CALL, INBOUND or OTHER") String source,
+            @McpToolParam(required = false, description = "COLD, WARM or HOT") String temperature,
+            @McpToolParam(required = false, description = "LOW, MEDIUM or HIGH") String priority,
+            @McpToolParam(required = false, description = "Score, 0-100") Integer score,
+            @McpToolParam(required = false, description = "User id of the person in charge") String assignedToUserId,
+            @McpToolParam(required = false, description = "Expected deal value in MAD") BigDecimal estimatedDealValue,
+            @McpToolParam(required = false, description = "Chance of closing, 0-100") Integer probability,
+            @McpToolParam(required = false, description = "Expected closing date, YYYY-MM-DD") String expectedCloseDate,
+            @McpToolParam(required = false, description = "Comments (what the team says about the contact)") String comments) {
         ApiTokenPrincipal caller = McpCaller.require(context, "partners:write");
+        LocalDate closing = date(expectedCloseDate, "expectedCloseDate");
+        UUID assignee = assignedToUserId == null || assignedToUserId.isBlank() ? null : uuid(assignedToUserId, "assignedToUserId");
         return runner.write(caller, () -> {
             CreatePartnerRequest r = new CreatePartnerRequest();
             r.setType(upper(type, "type"));
@@ -107,13 +121,23 @@ public class BentoBusinessTools {
             r.setCity(blankToNull(city));
             r.setCountry(country == null || country.isBlank() ? "Morocco" : country.strip());
             r.setNotes(blankToNull(notes));
-            r.setSource("OTHER");
+            r.setSource(source == null || source.isBlank() ? "OTHER" : upper(source, "source"));
+            if (stage != null && !stage.isBlank()) r.setStage(upper(stage, "stage"));
+            if (temperature != null && !temperature.isBlank()) r.setTemperature(upper(temperature, "temperature"));
+            if (priority != null && !priority.isBlank()) r.setPriority(upper(priority, "priority"));
+            r.setScore(score);
+            if (assignee != null) r.setAssignedToUserId(assignee.toString());
+            r.setEstimatedDealValue(estimatedDealValue);
+            r.setProbability(probability);
+            r.setExpectedCloseDate(closing);
+            r.setComments(blankToNull(comments));
             return BentoMcpTools.PartnerSummary.of(partnerService.createPartner(r));
         }, "PARTNERS_CREATE");
     }
 
     @McpTool(name = "crm_update_partner",
-            description = "Change a contact's name, company, email, phone, city, country or notes. Only the fields you "
+            description = "Change a contact's name, company, email, phone, city, country, notes, pipeline stage, source, "
+                    + "temperature, priority, score, person in charge, expected deal or comments. Only the fields you "
                     + "pass change; the others keep their value.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = true,
                     openWorldHint = false))
@@ -126,9 +150,21 @@ public class BentoBusinessTools {
             @McpToolParam(required = false, description = "New phone") String phone,
             @McpToolParam(required = false, description = "New city") String city,
             @McpToolParam(required = false, description = "New country") String country,
-            @McpToolParam(required = false, description = "New notes (replaces the old notes)") String notes) {
+            @McpToolParam(required = false, description = "New notes (replaces the old notes)") String notes,
+            @McpToolParam(required = false, description = "Pipeline stage: NEW, CONTACTED, ATTEMPTED_CONTACT, MEETING_SCHEDULED, QUALIFIED, PROPOSAL_SENT, CONFIRMED, CUSTOMER, LOST or DISQUALIFIED") String stage,
+            @McpToolParam(required = false, description = "Where the contact came from: WEBSITE, TRADE_SHOW, LINKEDIN, CAMPAIGN, REFERRAL, COLD_CALL, INBOUND or OTHER") String source,
+            @McpToolParam(required = false, description = "COLD, WARM or HOT") String temperature,
+            @McpToolParam(required = false, description = "LOW, MEDIUM or HIGH") String priority,
+            @McpToolParam(required = false, description = "Score, 0-100") Integer score,
+            @McpToolParam(required = false, description = "User id of the person in charge") String assignedToUserId,
+            @McpToolParam(required = false, description = "Expected deal value in MAD") BigDecimal estimatedDealValue,
+            @McpToolParam(required = false, description = "Chance of closing, 0-100") Integer probability,
+            @McpToolParam(required = false, description = "Expected closing date, YYYY-MM-DD") String expectedCloseDate,
+            @McpToolParam(required = false, description = "Comments (what the team says about the contact)") String comments) {
         ApiTokenPrincipal caller = McpCaller.require(context, "partners:write");
         UUID id = uuid(partnerId, "partnerId");
+        LocalDate closing = date(expectedCloseDate, "expectedCloseDate");
+        UUID assignee = assignedToUserId == null || assignedToUserId.isBlank() ? null : uuid(assignedToUserId, "assignedToUserId");
         return runner.write(caller, () -> {
             Partner p = partnerService.getPartner(id);
             CreatePartnerRequest r = requestFrom(p);
@@ -139,6 +175,16 @@ public class BentoBusinessTools {
             if (city != null) r.setCity(blankToNull(city));
             if (country != null) r.setCountry(blankToNull(country));
             if (notes != null) r.setNotes(blankToNull(notes));
+            if (stage != null && !stage.isBlank()) r.setStage(upper(stage, "stage"));
+            if (source != null && !source.isBlank()) r.setSource(upper(source, "source"));
+            if (temperature != null && !temperature.isBlank()) r.setTemperature(upper(temperature, "temperature"));
+            if (priority != null && !priority.isBlank()) r.setPriority(upper(priority, "priority"));
+            if (score != null) r.setScore(score);
+            if (assignee != null) r.setAssignedToUserId(assignee.toString());
+            if (estimatedDealValue != null) r.setEstimatedDealValue(estimatedDealValue);
+            if (probability != null) r.setProbability(probability);
+            if (closing != null) r.setExpectedCloseDate(closing);
+            if (comments != null) r.setComments(blankToNull(comments));
             return BentoMcpTools.PartnerSummary.of(partnerService.updatePartner(id, r));
         }, "PARTNERS_WRITE");
     }

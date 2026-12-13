@@ -155,24 +155,59 @@ public class BentoSalesTools {
     }
 
     @McpTool(name = "quotes_create",
-            description = "Create a quote (devis) for a customer: a title and an amount before VAT. With signedFileId "
-                    + "(the id of the signed copy the person already attached in Bento) it is recorded as signed "
-                    + "(CONFIRMED); otherwise it is a DRAFT. Find the customer with crm_search_partners first.",
+            description = "Create a quote (devis) for a customer: a title and its lines (description, quantity, unit "
+                    + "price before VAT, VAT rate), or just an amount before VAT when there are no lines to keep. An "
+                    + "introduction is printed under the title. With signedFileId (the id of the signed copy the person "
+                    + "already attached in Bento) it is recorded as signed (CONFIRMED); otherwise it is a DRAFT. Find "
+                    + "the customer with crm_search_partners first.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
     public QuoteSummary createQuote(
             McpTransportContext context,
             @McpToolParam(description = "Customer partner id") String partnerId,
             @McpToolParam(description = "Title of the quote") String title,
-            @McpToolParam(description = "Amount before VAT (HT)") BigDecimal amount,
+            @McpToolParam(required = false, description = "Amount before VAT (HT); leave out when lines are given") BigDecimal amount,
             @McpToolParam(required = false, description = "Expected closing date, YYYY-MM-DD") String date,
             @McpToolParam(required = false, description = "Id of the signed copy already stored in Bento; marks the quote signed")
-            String signedFileId) {
+            String signedFileId,
+            @McpToolParam(required = false, description = "Lines: description, quantity, unitPrice (before VAT), vatRatePercent") List<LineInput> lines,
+            @McpToolParam(required = false, description = "Introduction printed under the title") String introduction) {
         ApiTokenPrincipal caller = McpCaller.require(context, "sales:write");
         UUID partner = uuid(partnerId, "partnerId");
         String t = required(title, "title");
-        if (amount == null || amount.signum() < 0) {
+        List<Map<String, Object>> quoteLines = new java.util.ArrayList<>();
+        BigDecimal fromLines = BigDecimal.ZERO;
+        if (lines != null) {
+            for (LineInput l : lines) {
+                if (l == null || l.description() == null || l.description().isBlank()) {
+                    throw new McpCaller.McpToolException("every line needs a description");
+                }
+                BigDecimal qty = l.quantity() == null ? BigDecimal.ONE : l.quantity();
+                BigDecimal price = l.unitPrice() == null ? BigDecimal.ZERO : l.unitPrice();
+                if (qty.signum() <= 0 || price.signum() < 0) {
+                    throw new McpCaller.McpToolException("line quantities must be above zero and prices zero or more");
+                }
+                BigDecimal total = qty.multiply(price).setScale(2, RoundingMode.HALF_UP);
+                Map<String, Object> line = new java.util.LinkedHashMap<>();
+                line.put("product", "");
+                line.put("description", l.description().strip());
+                line.put("qty", qty);
+                line.put("unitPrice", price);
+                line.put("total", total);
+                // Stored as a fraction (0.2), as invoice lines are; the quote's PDF reads either.
+                if (l.vatRatePercent() != null) {
+                    line.put("vatRate", l.vatRatePercent().divide(new BigDecimal("100"), 4, RoundingMode.HALF_UP));
+                }
+                quoteLines.add(line);
+                fromLines = fromLines.add(total);
+            }
+        }
+        if (quoteLines.isEmpty() && amount == null) {
+            throw new McpCaller.McpToolException("give the lines or an amount");
+        }
+        if (amount != null && amount.signum() < 0) {
             throw new McpCaller.McpToolException("amount must be zero or more");
         }
+        BigDecimal value = quoteLines.isEmpty() ? amount : fromLines;
         LocalDate d = date(date, "date");
         UUID file = optionalUuid(signedFileId, "signedFileId");
         return runner.write(caller, () -> {
@@ -183,8 +218,10 @@ public class BentoSalesTools {
             CreateProposalRequest r = new CreateProposalRequest();
             r.setPartnerId(partner);
             r.setTitle(t);
-            r.setOpportunityValue(amount.setScale(2, RoundingMode.HALF_UP));
+            r.setOpportunityValue(value.setScale(2, RoundingMode.HALF_UP));
             r.setExpectedClosingDate(d);
+            if (!quoteLines.isEmpty()) r.setLines(quoteLines);
+            r.setIntroduction(blankToNull(introduction));
             if (file != null) {
                 r.setStatus(Proposal.ProposalStatus.CONFIRMED);
                 r.setConfirmationMethod("SIGNED_COPY");

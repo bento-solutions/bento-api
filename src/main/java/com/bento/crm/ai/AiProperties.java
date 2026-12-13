@@ -21,6 +21,13 @@ public class AiProperties {
     /** Model behind the assistant. */
     private String assistantModel = "claude-opus-5-5";
 
+    /**
+     * List price of the document model, US dollars per million tokens (Claude Opus 5.5: 4 in, 20 out).
+     * Only used to count what transcribing pictures and scans costs against an organization's AI budget.
+     */
+    private java.math.BigDecimal documentPriceInput = new java.math.BigDecimal("4.00");
+    private java.math.BigDecimal documentPriceOutput = new java.math.BigDecimal("20.00");
+
     /** Below this confidence a document goes to review instead of being booked. */
     private double autoBookConfidence = 0.85;
 
