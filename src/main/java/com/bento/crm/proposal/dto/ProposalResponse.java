@@ -9,6 +9,8 @@ import lombok.NoArgsConstructor;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Data
@@ -33,6 +35,9 @@ public class ProposalResponse {
     private String confirmationNote;
     private Instant confirmedAt;
     private Instant sentAt;
+    private String proposalNumber;
+    private String introduction;
+    private List<Map<String, Object>> lines;
     private UUID createdBy;
     private UUID updatedBy;
     // Kept as Instant to match the entity: LocalDateTime.from(Instant) throws DateTimeException
@@ -58,6 +63,9 @@ public class ProposalResponse {
                 .confirmationNote(proposal.getConfirmationNote())
                 .confirmedAt(proposal.getConfirmedAt())
                 .sentAt(proposal.getSentAt())
+                .proposalNumber(proposal.getProposalNumber())
+                .introduction(proposal.getIntroduction())
+                .lines(proposal.getLines())
                 .createdBy(proposal.getCreatedBy())
                 .updatedBy(proposal.getUpdatedBy())
                 .createdAt(proposal.getCreatedAt())

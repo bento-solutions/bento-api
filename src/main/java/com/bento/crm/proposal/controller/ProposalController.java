@@ -13,6 +13,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import com.bento.crm.common.pdf.PdfDocumentService;
+import com.bento.crm.invoice.service.InvoiceTemplateService;
 import com.bento.crm.organization.model.Organization;
 import com.bento.crm.organization.repository.OrganizationRepository;
 import com.bento.crm.partner.model.Partner;
@@ -33,15 +34,18 @@ public class ProposalController {
     private final PdfDocumentService pdfDocumentService;
     private final PartnerRepository partnerRepository;
     private final OrganizationRepository organizationRepository;
+    private final InvoiceTemplateService invoiceTemplateService;
 
     public ProposalController(ProposalService proposalService,
                               PdfDocumentService pdfDocumentService,
                               PartnerRepository partnerRepository,
-                              OrganizationRepository organizationRepository) {
+                              OrganizationRepository organizationRepository,
+                              InvoiceTemplateService invoiceTemplateService) {
         this.proposalService = proposalService;
         this.pdfDocumentService = pdfDocumentService;
         this.partnerRepository = partnerRepository;
         this.organizationRepository = organizationRepository;
+        this.invoiceTemplateService = invoiceTemplateService;
     }
 
     @PostMapping
@@ -104,15 +108,17 @@ public class ProposalController {
     @PreAuthorize("hasAuthority('PROPOSALS_READ')")
     @Operation(summary = "Download proposal PDF", description = "Generates a PDF document for a proposal")
     public ResponseEntity<byte[]> getProposalPdf(@PathVariable UUID id) {
-        Proposal proposal = proposalService.getProposal(id);
+        Proposal proposal = proposalService.ensureNumber(proposalService.getProposal(id));
         Partner partner = null;
         if (proposal.getPartnerId() != null) {
             partner = partnerRepository.findByOrganizationIdAndId(proposal.getOrganizationId(), proposal.getPartnerId()).orElse(null);
         }
         Organization org = organizationRepository.findById(proposal.getOrganizationId()).orElse(null);
-        byte[] pdf = pdfDocumentService.generateProposalPdf(proposal, partner, org);
+        // Dressed like the invoices: the same legal identity, logo, accent and bank details.
+        byte[] pdf = pdfDocumentService.generateProposalPdf(proposal, partner, org,
+                invoiceTemplateService.brandingFor(proposal.getOrganizationId(), partner));
 
-        String filename = "proposition-" + id.toString().substring(0, 8) + ".pdf";
+        String filename = "Devis_" + proposal.getProposalNumber() + ".pdf";
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + filename + "\"")
                 .contentType(MediaType.APPLICATION_PDF)
