@@ -252,6 +252,10 @@ public class PayrollAccountService {
      * The month's entry from its breakdown: expenses debited per element and cost center (unpaid leave netted into the
      * base), what is owed credited per element, and the net pay credited once. Balanced by construction.
      */
+    static String entryLabel(String label) {
+        return label == null ? null : label.replace(" (exonéré)", "").replace(" (au-delà du plafond)", "");
+    }
+
     List<PostingLine> entryLines(UUID orgId, UUID runId, String period) {
         ensureAccount(orgId, "4443", "Caisses de retraite");
         record Key(String account, UUID costCenter, String code, boolean debit) {}
@@ -270,7 +274,8 @@ public class PayrollAccountService {
             String debit = (String) b.get("debit_account");
             String credit = (String) b.get("credit_account");
             String postCode = code.equals("UNPAID_LEAVE") ? "BASE" : code;
-            labels.putIfAbsent(postCode, code.equals("UNPAID_LEAVE") ? PAY_LINES.get("BASE") : (String) b.get("label"));
+            // One line sums several employees: the element's own label, without one payslip's detail (cap part, years).
+            labels.putIfAbsent(postCode, PAY_LINES.containsKey(postCode) ? PAY_LINES.get(postCode) : entryLabel((String) b.get("label")));
             switch (group) {
                 case PayrollEngine.G_GROSS, PayrollEngine.G_ADD_TO_NET -> {
                     // Unpaid leave is already negative: netted into the base's line.

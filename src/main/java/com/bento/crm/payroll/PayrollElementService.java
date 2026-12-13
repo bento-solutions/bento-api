@@ -581,7 +581,8 @@ public class PayrollElementService {
                 amount = PayrollEngine.money(baseSalary.multiply(v));
             }
             case "QTY_X_RATE" -> {
-                rate = v;
+                // The unit rate is an amount (30 MAD a meal), shown as the base with the quantity, not as a percentage.
+                base = v;
                 amount = PayrollEngine.money((qty == null ? BigDecimal.ZERO : qty).multiply(v));
             }
             default -> amount = PayrollEngine.money(v);
