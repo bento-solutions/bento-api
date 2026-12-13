@@ -47,6 +47,7 @@ public class PayrollCalcService {
     private final ObjectMapper objectMapper;
     private final PayrollElementService elements;
     private final PayrollAccountService accounts;
+    private final HrService hr;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -230,10 +231,17 @@ public class PayrollCalcService {
             items.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new PayrollEngine.Item(
                     rs.getString("kind"), rs.getString("label"), rs.getBigDecimal("quantity"), rs.getBigDecimal("amount")));
         }, orgId, runId);
-        List<PayrollEngine.EmployeeInput> staff = employees(orgId, month);
+        // HR step 2: the salary in force at the month's end and the cost centre of the employee's unit.
+        List<PayrollEngine.EmployeeInput> staff = hr.forPayroll(orgId, month, employees(orgId, month));
         Map<String, PayrollElementService.Def> defs = elements.definitions(orgId);
-        Map<UUID, List<PayrollEngine.Element>> els = elements.resolve(orgId, runId, staff, defs, p);
+        Map<UUID, List<PayrollEngine.Element>> els = elements.resolve(orgId, runId, staff, defs, p, hr.departments(orgId), hr.housing(orgId));
         Map<String, String[]> accountOf = accounts.accounts(orgId, defs);
+        String[] back = accountOf.get(PayrollElementService.HOUSING_BENEFIT_BACK);
+        if ((back == null || back[1] == null) && els.values().stream().flatMap(List::stream)
+                .anyMatch(x -> PayrollElementService.HOUSING_BENEFIT_BACK.equals(x.code()))) {
+            throw new IllegalArgumentException("Choose the account credited for housing benefits in kind (Payroll settings, Accounts) "
+                    + "before calculating the month");
+        }
         List<PayrollEngine.Result> results = new ArrayList<>();
         for (PayrollEngine.EmployeeInput e : staff) {
             PayrollEngine.Result r = PayrollEngine.calculate(e, items.getOrDefault(e.id(), List.of()), els.getOrDefault(e.id(), List.of()),

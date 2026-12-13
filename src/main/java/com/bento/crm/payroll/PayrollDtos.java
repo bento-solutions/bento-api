@@ -26,7 +26,19 @@ public final class PayrollDtos {
                                   @Size(max = 2000) String notes, Integer dependents, String maritalStatus,
                                   LocalDate seniorityDate, @Valid List<AllowanceDto> allowances,
                                   @Size(max = 30) String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
-                                  BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension) {
+                                  BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension,
+                                  @Valid HrDtos.ProfileRequest profile) {
+
+        /** Without the HR profile (kept as it is on an update). */
+        public EmployeeRequest(String firstName, String lastName, String cin, String cnssNumber, String jobTitle, String department,
+                               String contractType, LocalDate hireDate, LocalDate exitDate, BigDecimal monthlyGross,
+                               UUID costCenterId, String email, String phone, String notes, Integer dependents, String maritalStatus,
+                               LocalDate seniorityDate, List<AllowanceDto> allowances, String cimrNumber, BigDecimal cimrEmployeeRate,
+                               BigDecimal cimrEmployerRate, BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension) {
+            this(firstName, lastName, cin, cnssNumber, jobTitle, department, contractType, hireDate, exitDate, monthlyGross, costCenterId,
+                    email, phone, notes, dependents, maritalStatus, seniorityDate, allowances, cimrNumber, cimrEmployeeRate,
+                    cimrEmployerRate, irHomeLoanInterest, irVoluntaryPension, null);
+        }
 
         /** Without CIMR and IR deductions (kept as they are on an update). */
         public EmployeeRequest(String firstName, String lastName, String cin, String cnssNumber, String jobTitle, String department,
@@ -34,7 +46,7 @@ public final class PayrollDtos {
                                UUID costCenterId, String email, String phone, String notes, Integer dependents, String maritalStatus,
                                LocalDate seniorityDate, List<AllowanceDto> allowances) {
             this(firstName, lastName, cin, cnssNumber, jobTitle, department, contractType, hireDate, exitDate, monthlyGross, costCenterId,
-                    email, phone, notes, dependents, maritalStatus, seniorityDate, allowances, null, null, null, null, null);
+                    email, phone, notes, dependents, maritalStatus, seniorityDate, allowances, null, null, null, null, null, null);
         }
     }
 
@@ -45,7 +57,7 @@ public final class PayrollDtos {
                            String email, String phone, String notes, boolean active, int dependents,
                            String maritalStatus, LocalDate seniorityDate, List<AllowanceDto> allowances,
                            String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
-                           BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension) {}
+                           BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension, HrDtos.Profile profile) {}
 
     public static final Set<String> MARITAL_STATUSES = Set.of("SINGLE", "MARRIED", "DIVORCED", "WIDOWED");
 

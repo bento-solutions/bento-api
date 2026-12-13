@@ -39,6 +39,10 @@ public class PayrollElementService {
 
     private static final Pattern CODE = Pattern.compile("^[A-Z][A-Z0-9_]{1,39}$");
     public static final String COMMISSION = "COMMISSION";
+    /** Housing from the employee's profile (HR step 2): an allowance paid, or a benefit in kind and its return from the net. */
+    public static final String HOUSING_ALLOWANCE = "LOGEMENT";
+    public static final String HOUSING_BENEFIT = "AVANTAGE_LOGEMENT";
+    public static final String HOUSING_BENEFIT_BACK = "AVANTAGE_LOGEMENT_RET";
 
     /** Bento's elements, created for each organization the first time it opens them. */
     record SystemElement(String code, String label, String group, String inputMode, boolean cnss, boolean ir, String capParameter,
@@ -55,7 +59,13 @@ public class PayrollElementService {
             new SystemElement("PRIME", "Prime", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false, "6171", 50),
             new SystemElement(COMMISSION, "Commissions sur ventes", PayrollEngine.G_GROSS, "QTY_X_RATE", true, true, null, false, "6171", 60),
             new SystemElement("RETENUE", "Retenue sur salaire", PayrollEngine.G_DEDUCT_FROM_NET, "AMOUNT", false, false, null, false,
-                    "4432", 70));
+                    "4432", 70),
+            new SystemElement(HOUSING_ALLOWANCE, "Indemnité de logement", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false, "6171", 45),
+            new SystemElement(HOUSING_BENEFIT, "Avantage en nature – logement", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false,
+                    "6171", 46),
+            // Not paid in cash: taken back from the net. Its credit account has no default: the organization chooses it.
+            new SystemElement(HOUSING_BENEFIT_BACK, "Avantage en nature – logement (non versé)", PayrollEngine.G_DEDUCT_FROM_NET, "AMOUNT",
+                    false, false, null, false, null, 75));
 
     private final JdbcTemplate jdbc;
 
@@ -500,6 +510,16 @@ public class PayrollElementService {
      */
     Map<UUID, List<PayrollEngine.Element>> resolve(UUID orgId, UUID runId, List<PayrollEngine.EmployeeInput> staff,
                                                    Map<String, Def> defs, PayrollParameters p) {
+        return resolve(orgId, runId, staff, defs, p, Map.of(), Map.of());
+    }
+
+    /**
+     * departments: what each employee's department assignments match (their department, then their org unit and its
+     * parents, the unit first); housing: [BENEFIT or ALLOWANCE, monthly amount] from the profile.
+     */
+    Map<UUID, List<PayrollEngine.Element>> resolve(UUID orgId, UUID runId, List<PayrollEngine.EmployeeInput> staff,
+                                                   Map<String, Def> defs, PayrollParameters p, Map<UUID, List<String>> departments,
+                                                   Map<UUID, Object[]> housing) {
         Map<UUID, Def> byId = new HashMap<>();
         defs.values().forEach(d -> byId.put(d.id(), d));
         Map<UUID, Map<UUID, Object[]>> own = new HashMap<>();
@@ -520,7 +540,10 @@ public class PayrollElementService {
         Map<UUID, List<PayrollEngine.Element>> out = new HashMap<>();
         for (PayrollEngine.EmployeeInput e : staff) {
             Map<UUID, Object[]> mine = new LinkedHashMap<>();
-            if (e.department() != null) mine.putAll(dept.getOrDefault(norm(e.department()), Map.of()));
+            List<String> names = new ArrayList<>(departments.getOrDefault(e.id(),
+                    e.department() == null ? List.of() : List.of(e.department())));
+            java.util.Collections.reverse(names); // the top unit first: the closer the unit, the more it wins
+            for (String n : names) mine.putAll(dept.getOrDefault(norm(n), Map.of()));
             mine.putAll(own.getOrDefault(e.id(), Map.of()));
             List<PayrollEngine.Element> list = new ArrayList<>();
             // In the catalogue's order.
@@ -529,6 +552,14 @@ public class PayrollElementService {
                 if (v == null) continue;
                 BigDecimal value = v[0] != null ? (BigDecimal) v[0] : d.defaultValue();
                 list.add(element(d, null, value, (BigDecimal) v[1], e.baseSalary(), true, p));
+            }
+            Object[] h = housing.get(e.id());
+            if (h != null) {
+                List<String> codes = "ALLOWANCE".equals(h[0]) ? List.of(HOUSING_ALLOWANCE) : List.of(HOUSING_BENEFIT, HOUSING_BENEFIT_BACK);
+                for (String c : codes) {
+                    Def d = defs.get(c);
+                    if (d != null && d.active()) list.add(element(d, null, (BigDecimal) h[1], null, e.baseSalary(), true, p));
+                }
             }
             out.put(e.id(), list);
         }

@@ -146,6 +146,8 @@ public class PayrollAccountService {
         if (c != null) return new String[]{c.debit(), c.credit()};
         if (code.equals("NET_PAY") || code.equals("ADVANCE")) return new String[]{null, PAYABLE};
         if (def != null && PayrollEngine.G_DEDUCT_FROM_NET.equals(def.group())) {
+            // The housing benefit taken back from the net has no default: the organization chooses where it is credited.
+            if (PayrollElementService.HOUSING_BENEFIT_BACK.equals(code) && def.account() == null) return new String[]{null, null};
             return new String[]{null, def.account() != null ? def.account() : PAYABLE};
         }
         if (def != null) return new String[]{def.account() != null ? def.account() : SALARIES, null};

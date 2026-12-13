@@ -33,6 +33,7 @@ public class EmployeeService {
 
     private final JdbcTemplate jdbc;
     private final LedgerCostCenterRepository costCenters;
+    private final HrService hr;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -40,14 +41,16 @@ public class EmployeeService {
 
     public List<PayrollDtos.Employee> list() {
         Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), null);
+        Map<UUID, HrDtos.Profile> profiles = hr.profiles(org(), null);
         return jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.deleted_at IS NULL ORDER BY e.last_name, e.first_name",
-                (rs, i) -> map(rs, LocalDate.now(), allowances), org());
+                (rs, i) -> map(rs, LocalDate.now(), allowances, profiles), org());
     }
 
     public PayrollDtos.Employee get(UUID id) {
         Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), id);
+        Map<UUID, HrDtos.Profile> profiles = hr.profiles(org(), id);
         List<PayrollDtos.Employee> found = jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.id = ? AND e.deleted_at IS NULL",
-                (rs, i) -> map(rs, LocalDate.now(), allowances), org(), id);
+                (rs, i) -> map(rs, LocalDate.now(), allowances, profiles), org(), id);
         if (found.isEmpty()) throw new ResourceNotFoundException("Employee not found");
         return found.get(0);
     }
@@ -98,6 +101,17 @@ public class EmployeeService {
             costCenters.findByOrganizationIdAndId(orgId, r.costCenterId())
                     .orElseThrow(() -> new ResourceNotFoundException("Cost center not found"));
         }
+        // Before the change: the career history records grade and salary changes.
+        boolean isNew = id == null;
+        UUID gradeBefore = null;
+        BigDecimal salaryBefore = null;
+        if (!isNew) {
+            List<Object[]> old = jdbc.query("SELECT grade_id, monthly_gross FROM employee WHERE organization_id = ? AND id = ? AND deleted_at IS NULL",
+                    (rs, i) -> new Object[]{rs.getObject(1, UUID.class), rs.getBigDecimal(2)}, orgId, id);
+            if (old.isEmpty()) throw new ResourceNotFoundException("Employee not found");
+            gradeBefore = (UUID) old.get(0)[0];
+            salaryBefore = (BigDecimal) old.get(0)[1];
+        }
         Object[] values = {first, last, blank(r.cin()) == null ? null : blank(r.cin()).toUpperCase(Locale.ROOT), blank(r.cnssNumber()),
                 blank(r.jobTitle()), blank(r.department()), contract, r.hireDate(), r.exitDate(), gross, r.costCenterId(),
                 blank(r.email()), blank(r.phone()), blank(r.notes()), dependents, marital, r.seniorityDate()};
@@ -129,6 +143,14 @@ public class EmployeeService {
                         ir_voluntary_pension = ? WHERE organization_id = ? AND id = ?
                     """, blank(r.cimrNumber()), cimrEmployee, cimrEmployer, homeLoan, pension, orgId, id);
         }
+        HrDtos.ProfileRequest profile = r.profile();
+        if (profile != null) hr.saveProfile(orgId, id, profile);
+        UUID gradeAfter = profile != null ? profile.gradeId() : gradeBefore;
+        if (!isNew || gradeAfter != null || gross.signum() > 0) {
+            hr.recordChange(orgId, id, isNew, r.hireDate(), gradeBefore, salaryBefore, gradeAfter, gross,
+                    profile == null ? null : profile.bracketOverrideReason(), profile == null ? null : profile.changeNote());
+        }
+        hr.syncCostCenters(orgId); // an employee in a unit posts to the unit's cost centre
         if (allowances != null) {
             jdbc.update("UPDATE employee_allowance SET deleted_at = now() WHERE organization_id = ? AND employee_id = ? AND deleted_at IS NULL",
                     orgId, id);
@@ -174,8 +196,8 @@ public class EmployeeService {
         return out;
     }
 
-    static PayrollDtos.Employee map(ResultSet rs, LocalDate today, Map<UUID, List<PayrollDtos.AllowanceDto>> allowances)
-            throws SQLException {
+    static PayrollDtos.Employee map(ResultSet rs, LocalDate today, Map<UUID, List<PayrollDtos.AllowanceDto>> allowances,
+                                    Map<UUID, HrDtos.Profile> profiles) throws SQLException {
         LocalDate exit = rs.getObject("exit_date", LocalDate.class);
         UUID id = rs.getObject("id", UUID.class);
         return new PayrollDtos.Employee(id, rs.getString("first_name"), rs.getString("last_name"),
@@ -185,7 +207,8 @@ public class EmployeeService {
                 rs.getString("phone"), rs.getString("notes"), exit == null || exit.isAfter(today),
                 rs.getInt("dependents"), rs.getString("marital_status"), rs.getObject("seniority_date", LocalDate.class),
                 allowances.getOrDefault(id, List.of()), rs.getString("cimr_number"), rs.getBigDecimal("cimr_employee_rate"),
-                rs.getBigDecimal("cimr_employer_rate"), rs.getBigDecimal("ir_home_loan_interest"), rs.getBigDecimal("ir_voluntary_pension"));
+                rs.getBigDecimal("cimr_employer_rate"), rs.getBigDecimal("ir_home_loan_interest"), rs.getBigDecimal("ir_voluntary_pension"),
+                profiles.get(id));
     }
 
     private static String required(String s, String message) {
