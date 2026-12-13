@@ -32,6 +32,6 @@ public class CustomerCardController {
     @PreAuthorize("hasAuthority('PARTNERS_WRITE')")
     @Operation(summary = "Create or update customer card")
     public ResponseEntity<CustomerCardResponse> saveCard(@PathVariable UUID partnerId, @Valid @RequestBody CustomerCardRequest request) {
-        return ResponseEntity.ok(CustomerCardResponse.fromEntity(customerCardService.saveCard(partnerId, request)));
+        return ResponseEntity.ok(CustomerCardResponse.fromEntity(customerCardService.saveCardFromForm(partnerId, request)));
     }
 }
