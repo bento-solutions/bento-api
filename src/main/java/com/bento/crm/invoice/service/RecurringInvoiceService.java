@@ -53,6 +53,7 @@ public class RecurringInvoiceService {
     public RecurringInvoice create(RecurringInvoiceRequest request) {
         UUID orgId = TenantContext.getCurrentOrganizationId();
         requirePartner(orgId, request.getPartnerId());
+        if (request.getType() != Invoice.InvoiceType.VENDOR) invoiceService.requireCustomer(orgId, request.getPartnerId());
         if (request.getStartDate().isBefore(billingCalendar.today(orgId))) {
             throw new IllegalArgumentException("The start date cannot be in the past");
         }
@@ -91,6 +92,7 @@ public class RecurringInvoiceService {
     public RecurringInvoice update(UUID id, RecurringInvoiceRequest request) {
         RecurringInvoice template = get(id);
         requirePartner(template.getOrganizationId(), request.getPartnerId());
+        if (request.getType() != Invoice.InvoiceType.VENDOR) invoiceService.requireCustomer(template.getOrganizationId(), request.getPartnerId());
 
         boolean scheduleChanged = template.getFrequency() != request.getFrequency()
                 || !Objects.equals(template.getIntervalCount(), orDefault(request.getIntervalCount(), 1))

@@ -506,6 +506,10 @@ public class InvoiceService {
     }
 
     private void applyRequestFields(Invoice invoice, CreateInvoiceRequest request) {
+        if (request.getType() == Invoice.InvoiceType.CUSTOMER && request.getPartnerId() != null
+                && !request.getPartnerId().equals(invoice.getPartnerId())) {
+            requireCustomer(invoice.getOrganizationId(), request.getPartnerId());
+        }
         invoice.setType(request.getType());
         invoice.setPartnerId(request.getPartnerId());
         invoice.setDealId(request.getDealId());
@@ -690,6 +694,7 @@ public class InvoiceService {
             if (sourceAmount == null) sourceAmount = (BigDecimal) rows.get(0).get("amount");
         }
         Invoice.InvoiceType type = r.type() == null ? Invoice.InvoiceType.CUSTOMER : r.type();
+        if (type == Invoice.InvoiceType.CUSTOMER) requireCustomer(orgId, r.partnerId());
 
         var setup = vatDetermination.determine(orgId, r.partnerId(), null, null);
         String vatCode = r.vatCode();
@@ -820,5 +825,22 @@ public class InvoiceService {
         ledger.invoice(saved);
         paymentService.refreshInvoiceStatus(orgId, original.getId());
         return saved;
+    }
+
+    /**
+     * Only customers are invoiced: a lead or prospect is converted (with its ICE, IF and RC) first.
+     * Checked on every customer invoice, advance and recurring template, whoever creates it.
+     */
+    public void requireCustomer(UUID organizationId, UUID partnerId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT name, type FROM partner"
+                + " WHERE organization_id = ? AND id = ? AND deleted_at IS NULL", organizationId, partnerId);
+        if (rows.isEmpty()) {
+            throw new IllegalArgumentException("Unknown partner");
+        }
+        String type = String.valueOf(rows.get(0).get("type"));
+        if (!"CUSTOMER".equalsIgnoreCase(type)) {
+            throw new IllegalArgumentException(rows.get(0).get("name") + " is a " + type.toLowerCase(java.util.Locale.ROOT)
+                    + ", not a customer: convert it to a customer before invoicing it");
+        }
     }
 }

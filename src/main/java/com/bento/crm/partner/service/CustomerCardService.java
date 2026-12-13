@@ -27,6 +27,11 @@ public class CustomerCardService {
     @Transactional
     public CustomerCard saveCard(UUID partnerId, CustomerCardRequest request) {
         partnerService.getPartner(partnerId);
+        if (!request.isDraft()) {
+            if (blank(request.getIce()) || blank(request.getIfField()) || blank(request.getRc())) {
+                throw new IllegalArgumentException("ICE, IF and RC are required to save a customer record");
+            }
+        }
         UUID orgId = TenantContext.getCurrentOrganizationId();
 
         CustomerCard card = customerCardRepository.findByOrganizationIdAndPartnerId(orgId, partnerId)
@@ -58,5 +63,9 @@ public class CustomerCardService {
         card.setPersonnel(request.getPersonnel() != null ? request.getPersonnel() : new java.util.ArrayList<>());
 
         return customerCardRepository.save(card);
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
     }
 }
