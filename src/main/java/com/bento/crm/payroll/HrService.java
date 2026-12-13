@@ -482,11 +482,15 @@ public class HrService {
         return found.get(0);
     }
 
-    /** Since when the employee holds their grade: the last change into it, else their hire date. */
+    /**
+     * Since when the employee holds their grade: the last change from another grade into it, else their hire date. A
+     * grade given for the first time (records set up after the hire) says nothing about how long they have held it.
+     */
     private LocalDate inGradeSince(UUID orgId, Current e) {
         List<LocalDate> d = jdbc.query("""
                 SELECT effective_date FROM hr_career_event WHERE organization_id = ? AND employee_id = ? AND status = 'APPLIED'
-                    AND grade_after_id = ? AND grade_before_id IS DISTINCT FROM grade_after_id ORDER BY effective_date DESC LIMIT 1
+                    AND grade_after_id = ? AND grade_before_id IS NOT NULL AND grade_before_id <> grade_after_id
+                ORDER BY effective_date DESC LIMIT 1
                 """, (rs, i) -> rs.getObject(1, LocalDate.class), orgId, e.id(), e.grade());
         return d.isEmpty() ? e.hire() : d.get(0);
     }

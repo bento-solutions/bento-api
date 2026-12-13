@@ -178,6 +178,15 @@ class HrFlowTest extends IntegrationTestBase {
         JsonNode career = json(get("/employees/" + salma + "/career"), token, null, 200);
         assertThat(career.toString()).contains("HIRE", "PROMOTION", "CANCELLED", "Comité de décembre");
 
+        // An employee hired long ago who gets a grade for the first time counts their time from the hire date.
+        String rachid = json(post("/employees"), token, """
+                {"firstName": "Rachid", "lastName": "Naciri", "hireDate": "2019-03-01", "monthlyGross": 12500}
+                """, 201).get("id").asText();
+        json(put("/employees/" + rachid), token, """
+                {"firstName": "Rachid", "lastName": "Naciri", "hireDate": "2019-03-01", "monthlyGross": 12500, %s}
+                """.formatted(profile.formatted(cj, ventes, "")), 200);
+        assertThat(json(post("/hr/promotions/preview"), token, req.formatted(rachid, cc, ", \"decidedOn\": \"2027-02-10\""), 200).get("warnings")).isEmpty();
+
         // A used grade is deactivated, not deleted; a unit with units or staff stays.
         json(delete("/hr/grades/" + cj), token, null, 204);
         assertThat(by(json(get("/hr/grades"), token, null, 200), "code").get("CJ").get("active").asBoolean()).isFalse();
