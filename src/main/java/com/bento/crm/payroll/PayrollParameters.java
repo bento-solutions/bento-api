@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * The payroll parameters in force on one date, loaded from payroll_parameter and payroll_scale (V58/V59).
+ * The payroll parameters in force on one date, loaded from payroll_parameter and payroll_scale (V61/V62).
  * A value is null when it is not confirmed yet ([À VÉRIFIER]): asking for it records it as missing, and
  * {@link #check()} then refuses the calculation, naming every missing code.
  */
@@ -31,6 +31,11 @@ public final class PayrollParameters {
     public static final String FAMILY_DEDUCTION_PER_DEPENDANT = "FAMILY_DEDUCTION_PER_DEPENDANT";
     public static final String FAMILY_DEDUCTION_MAX = "FAMILY_DEDUCTION_MAX";
     public static final String SMIG_HOURLY = "SMIG_HOURLY";
+    public static final String TRANSPORT_EXEMPT_CAP_MONTH = "TRANSPORT_EXEMPT_CAP_MONTH";
+    public static final String MEAL_EXEMPT_CAP_MONTH = "MEAL_EXEMPT_CAP_MONTH";
+    public static final String TRAVEL_EXEMPT_CAP_MONTH = "TRAVEL_EXEMPT_CAP_MONTH";
+    public static final String IR_HOME_LOAN_CAP_RATE = "IR_HOME_LOAN_CAP_RATE";
+    public static final String IR_PENSION_CAP_RATE = "IR_PENSION_CAP_RATE";
     public static final String LEGAL_HOURS_MONTH = "LEGAL_HOURS_MONTH";
     public static final String IR_SCALE = "IR_ANNUAL";
     public static final String SENIORITY_SCALE = "SENIORITY";

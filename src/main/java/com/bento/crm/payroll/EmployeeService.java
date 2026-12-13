@@ -90,6 +90,10 @@ public class EmployeeService {
             throw new IllegalArgumentException("The seniority date cannot be after the hire date");
         }
         List<PayrollDtos.AllowanceDto> allowances = r.allowances() == null ? null : validAllowances(r.allowances());
+        BigDecimal cimrEmployee = rate(r.cimrEmployeeRate(), "CIMR employee rate");
+        BigDecimal cimrEmployer = rate(r.cimrEmployerRate(), "CIMR employer rate");
+        BigDecimal homeLoan = amount(r.irHomeLoanInterest(), "home-loan interest");
+        BigDecimal pension = amount(r.irVoluntaryPension(), "voluntary pension contribution");
         if (r.costCenterId() != null) {
             costCenters.findByOrganizationIdAndId(orgId, r.costCenterId())
                     .orElseThrow(() -> new ResourceNotFoundException("Cost center not found"));
@@ -117,6 +121,14 @@ public class EmployeeService {
         } catch (DuplicateKeyException e) {
             throw new IllegalArgumentException("Another employee already has this CIN");
         }
+        // CIMR and IR deductions (V63): a request without any of them (older clients) keeps them as they are.
+        if (r.cimrNumber() != null || r.cimrEmployeeRate() != null || r.cimrEmployerRate() != null || r.irHomeLoanInterest() != null
+                || r.irVoluntaryPension() != null) {
+            jdbc.update("""
+                    UPDATE employee SET cimr_number = ?, cimr_employee_rate = ?, cimr_employer_rate = ?, ir_home_loan_interest = ?,
+                        ir_voluntary_pension = ? WHERE organization_id = ? AND id = ?
+                    """, blank(r.cimrNumber()), cimrEmployee, cimrEmployer, homeLoan, pension, orgId, id);
+        }
         if (allowances != null) {
             jdbc.update("UPDATE employee_allowance SET deleted_at = now() WHERE organization_id = ? AND employee_id = ? AND deleted_at IS NULL",
                     orgId, id);
@@ -133,6 +145,21 @@ public class EmployeeService {
     public void delete(UUID id) {
         int n = jdbc.update("UPDATE employee SET deleted_at = now() WHERE organization_id = ? AND id = ? AND deleted_at IS NULL", org(), id);
         if (n == 0) throw new ResourceNotFoundException("Employee not found");
+    }
+
+    /** A rate between 0 and 1 (0.06 for 6 %), or null. */
+    private static BigDecimal rate(BigDecimal v, String what) {
+        if (v == null || v.signum() == 0) return null;
+        if (v.signum() < 0 || v.compareTo(BigDecimal.ONE) >= 0) {
+            throw new IllegalArgumentException("The " + what + " is between 0 and 1 (0.06 for 6 %)");
+        }
+        return v;
+    }
+
+    private static BigDecimal amount(BigDecimal v, String what) {
+        if (v == null || v.signum() == 0) return null;
+        if (v.signum() < 0) throw new IllegalArgumentException("The monthly " + what + " cannot be negative");
+        return v.setScale(2, RoundingMode.HALF_UP);
     }
 
     private static List<PayrollDtos.AllowanceDto> validAllowances(List<PayrollDtos.AllowanceDto> in) {
@@ -157,7 +184,8 @@ public class EmployeeService {
                 rs.getObject("cost_center_id", UUID.class), rs.getString("cc_code"), rs.getString("cc_name"), rs.getString("email"),
                 rs.getString("phone"), rs.getString("notes"), exit == null || exit.isAfter(today),
                 rs.getInt("dependents"), rs.getString("marital_status"), rs.getObject("seniority_date", LocalDate.class),
-                allowances.getOrDefault(id, List.of()));
+                allowances.getOrDefault(id, List.of()), rs.getString("cimr_number"), rs.getBigDecimal("cimr_employee_rate"),
+                rs.getBigDecimal("cimr_employer_rate"), rs.getBigDecimal("ir_home_loan_interest"), rs.getBigDecimal("ir_voluntary_pension"));
     }
 
     private static String required(String s, String message) {

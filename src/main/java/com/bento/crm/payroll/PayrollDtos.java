@@ -1,9 +1,11 @@
 package com.bento.crm.payroll;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
@@ -22,18 +24,32 @@ public final class PayrollDtos {
                                   String contractType, LocalDate hireDate, LocalDate exitDate, BigDecimal monthlyGross,
                                   UUID costCenterId, @Size(max = 255) String email, @Size(max = 40) String phone,
                                   @Size(max = 2000) String notes, Integer dependents, String maritalStatus,
-                                  LocalDate seniorityDate, @Valid List<AllowanceDto> allowances) {}
+                                  LocalDate seniorityDate, @Valid List<AllowanceDto> allowances,
+                                  @Size(max = 30) String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
+                                  BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension) {
+
+        /** Without CIMR and IR deductions (kept as they are on an update). */
+        public EmployeeRequest(String firstName, String lastName, String cin, String cnssNumber, String jobTitle, String department,
+                               String contractType, LocalDate hireDate, LocalDate exitDate, BigDecimal monthlyGross,
+                               UUID costCenterId, String email, String phone, String notes, Integer dependents, String maritalStatus,
+                               LocalDate seniorityDate, List<AllowanceDto> allowances) {
+            this(firstName, lastName, cin, cnssNumber, jobTitle, department, contractType, hireDate, exitDate, monthlyGross, costCenterId,
+                    email, phone, notes, dependents, maritalStatus, seniorityDate, allowances, null, null, null, null, null);
+        }
+    }
 
     /** active: no exit date, or one still ahead. */
     public record Employee(UUID id, String firstName, String lastName, String cin, String cnssNumber, String jobTitle,
                            String department, String contractType, LocalDate hireDate, LocalDate exitDate,
                            BigDecimal monthlyGross, UUID costCenterId, String costCenterCode, String costCenterName,
                            String email, String phone, String notes, boolean active, int dependents,
-                           String maritalStatus, LocalDate seniorityDate, List<AllowanceDto> allowances) {}
+                           String maritalStatus, LocalDate seniorityDate, List<AllowanceDto> allowances,
+                           String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
+                           BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension) {}
 
     public static final Set<String> MARITAL_STATUSES = Set.of("SINGLE", "MARRIED", "DIVORCED", "WIDOWED");
 
-    /** A recurring monthly allowance of an employee (V58). In a request, allowances replace the list; null keeps it. */
+    /** A recurring monthly allowance of an employee (V61). In a request, allowances replace the list; null keeps it. */
     public record AllowanceDto(UUID id, @Size(max = 120) String label, BigDecimal amount, boolean taxable, boolean cnssSubject) {}
 
     public record Allocation(UUID costCenterId, BigDecimal percent) {}
@@ -64,13 +80,46 @@ public final class PayrollDtos {
                               BigDecimal employeeSocial, BigDecimal incomeTax, BigDecimal netPay, BigDecimal employerSocial,
                               List<Allocation> costCenterAllocations) {}
 
-    // ── Payroll engine (V58): parameters, settings, calculated runs and payslips ──
+    // ── Payroll engine (V61): parameters, settings, calculated runs and payslips ──
 
+    /**
+     * A parameter in force. When the organization changed it, value and status ("ORGANIZATION") are the organization's,
+     * legalValue and legalStatus Bento's legal default, and override says who changed it, when and from which date.
+     */
     public record Parameter(String code, BigDecimal value, String unit, LocalDate effectiveFrom, LocalDate effectiveTo,
-                            String sourceRef, String sourceUrl, String status, String notes) {}
+                            String sourceRef, String sourceUrl, String status, String notes, BigDecimal legalValue,
+                            String legalStatus, OverrideInfo override) {
+
+        public Parameter(String code, BigDecimal value, String unit, LocalDate effectiveFrom, LocalDate effectiveTo,
+                         String sourceRef, String sourceUrl, String status, String notes) {
+            this(code, value, unit, effectiveFrom, effectiveTo, sourceRef, sourceUrl, status, notes, value, status, null);
+        }
+    }
 
     public record ScaleRow(String scale, int position, BigDecimal lowerBound, BigDecimal upperBound, BigDecimal rate,
-                           LocalDate effectiveFrom, String sourceRef, String sourceUrl, String status, String notes) {}
+                           LocalDate effectiveFrom, String sourceRef, String sourceUrl, String status, String notes,
+                           OverrideInfo override) {
+
+        public ScaleRow(String scale, int position, BigDecimal lowerBound, BigDecimal upperBound, BigDecimal rate,
+                        LocalDate effectiveFrom, String sourceRef, String sourceUrl, String status, String notes) {
+            this(scale, position, lowerBound, upperBound, rate, effectiveFrom, sourceRef, sourceUrl, status, notes, null);
+        }
+    }
+
+    /** Who changed a parameter or scale for the organization, from which date, and why. */
+    public record OverrideInfo(LocalDate effectiveFrom, String reason, String byName, Instant at) {}
+
+    /** PUT /payroll-settings/parameters/{code}: value null goes back to Bento's legal default from effectiveFrom. */
+    public record ParameterOverrideRequest(BigDecimal value, @NotNull LocalDate effectiveFrom, @Size(max = 500) String reason) {}
+
+    public record StepDto(BigDecimal lowerBound, BigDecimal upperBound, BigDecimal rate) {}
+
+    /** PUT /payroll-settings/scales/{scale}: rows null goes back to Bento's legal default from effectiveFrom. */
+    public record ScaleOverrideRequest(@Valid List<StepDto> rows, @NotNull LocalDate effectiveFrom, @Size(max = 500) String reason) {}
+
+    /** One change in the audit: kind PARAMETER or SCALE; for a scale the values are the rows. */
+    public record OverrideAudit(UUID id, String kind, String code, BigDecimal oldValue, BigDecimal newValue, List<StepDto> oldRows,
+                                List<StepDto> newRows, LocalDate effectiveFrom, String reason, String byName, Instant at) {}
 
     /** GET /payroll-parameters: what is in force on the date, NULL values being [À VÉRIFIER]. */
     public record ParameterSheet(LocalDate date, List<Parameter> parameters, List<ScaleRow> scales) {}
@@ -86,8 +135,9 @@ public final class PayrollDtos {
     /** A one-off input of the month for an employee: quantity for hours and leave days, amount otherwise. */
     public record Item(UUID employeeId, String kind, @Size(max = 120) String label, BigDecimal quantity, BigDecimal amount) {}
 
+    /** group: ADD_TO_NET, GROSS, CONTRIBUTION or DEDUCT_FROM_NET (null for the subtotals and months before V63). */
     public record PayslipLine(int position, String code, String label, String section, BigDecimal base, BigDecimal rate,
-                              BigDecimal quantity, BigDecimal amount, String parameterCode) {}
+                              BigDecimal quantity, BigDecimal amount, String parameterCode, String group) {}
 
     /** One employee's calculated month; the employee fields are as they were when it was calculated. */
     public record CalcPayslip(UUID id, UUID employeeId, String employeeName, String cin, String cnssNumber, String jobTitle,
@@ -97,7 +147,8 @@ public final class PayrollDtos {
                               BigDecimal proExpenses, BigDecimal netTaxable, BigDecimal irBeforeFamily, BigDecimal familyDeduction,
                               BigDecimal ir, BigDecimal nonTaxable, BigDecimal advances, BigDecimal netPay, BigDecimal cnssEmployer,
                               BigDecimal amoEmployer, BigDecimal familyAllowance, BigDecimal trainingTax, BigDecimal employerTotal,
-                              List<String> warnings, List<PayslipLine> lines) {}
+                              List<String> warnings, List<PayslipLine> lines, String department, String cimrNumber,
+                              BigDecimal cimrEmployee, BigDecimal cimrEmployer, BigDecimal irDeductions) {}
 
     /**
      * A month calculated in Bento. grossSalaries: taxable gross plus non-taxable allowances (6171); the totals are

@@ -9,8 +9,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Parameters for the engine tests. The confirmed values are those of V59. The CNSS, AMO, family allowance,
- * training tax, seniority and overtime values are seeded NULL ([À VÉRIFIER]) in V59. Here they take the figures
+ * Parameters for the engine tests. The confirmed values are those of V62. The CNSS, AMO, family allowance,
+ * training tax, seniority and overtime values are seeded NULL ([À VÉRIFIER]) in V62. Here they take the figures
  * secondary sources publish, so the tests check the arithmetic; they do not confirm those rates.
  */
 final class EngineFixtures {

@@ -113,6 +113,11 @@ public enum Permission {
     LEDGER_WRITE("LEDGER_WRITE"),
     LEDGER_CLOSE("LEDGER_CLOSE"),
 
+    // Payroll settings: overriding Bento's legal payroll rates for the organization (each change is kept with
+    // who, when, old and new value), commission rates and the account of each pay element. Everyone with
+    // LEDGER_READ sees them read-only.
+    PAYROLL_SETTINGS_WRITE("PAYROLL_SETTINGS_WRITE"),
+
     // Personal API tokens (for AI agents and integrations).
     API_TOKENS_MANAGE("API_TOKENS_MANAGE"),
 
@@ -141,7 +146,7 @@ public enum Permission {
                     FILES_READ, FILES_WRITE,
                     ANALYTICS_READ,
                     WHATSAPP_READ, WHATSAPP_READ_ALL, WHATSAPP_SEND, WHATSAPP_DRAFT, WHATSAPP_ADMIN,
-                    LEDGER_READ, LEDGER_WRITE, LEDGER_CLOSE,
+                    LEDGER_READ, LEDGER_WRITE, LEDGER_CLOSE, PAYROLL_SETTINGS_WRITE,
                     API_TOKENS_MANAGE,
                     ADMIN_ACCESS
             );

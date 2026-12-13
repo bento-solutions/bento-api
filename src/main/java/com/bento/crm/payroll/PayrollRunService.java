@@ -121,6 +121,30 @@ public class PayrollRunService {
         return get(id);
     }
 
+    /**
+     * The run of a validated calculated month: its totals as a payroll run (listed with the others, so bank lines keep
+     * clearing 4432 / 4441 / 4452) and the entry posted from the month's breakdown. Only PayrollCalcService calls it.
+     */
+    @Transactional
+    PayrollDtos.Run postCalculated(PayrollDtos.RunRequest r, List<PostingLine> lines) {
+        UUID orgId = org();
+        Values v = validate(orgId, r);
+        UUID id;
+        try {
+            id = jdbc.queryForObject("""
+                    INSERT INTO payroll_run (organization_id, period, run_date, gross_salaries, employee_social, income_tax,
+                                             other_deductions, net_pay, employer_social, notes)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+                    """, UUID.class, orgId, v.period, v.date, v.gross, v.employeeSocial, v.incomeTax, v.other, v.net,
+                    v.employerSocial, v.notes);
+        } catch (DuplicateKeyException e) {
+            throw new IllegalArgumentException("A payroll run already exists for " + v.period);
+        }
+        LedgerEntry entry = posting.postManual(orgId, "OD", v.date, "Paie " + v.period, SOURCE, id, "Paie " + v.period, lines);
+        jdbc.update("UPDATE payroll_run SET entry_id = ? WHERE id = ?", entry.getId(), id);
+        return get(id);
+    }
+
     @Transactional
     public void delete(UUID id) {
         refuseCalculated(org(), id);

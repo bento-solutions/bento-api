@@ -30,8 +30,9 @@ import java.util.UUID;
 
 /**
  * Months calculated in Bento (CALCULATED mode). "Calculate the month" makes a DRAFT with a payslip per employee
- * employed that month; one-off items can be added and the month recalculated; validation locks it and posts
- * the totals through {@link PayrollRunService} so the payroll entry and the bank clearing stay unchanged.
+ * employed that month; one-off items and variables can be added and the month recalculated; validation locks it
+ * and posts its entry from the breakdown (one line per element and cost center) through {@link PayrollRunService},
+ * keeping a payroll run with the totals so the bank clearing works as before.
  * Reopening reverses that entry and returns the month to DRAFT.
  */
 @Service
@@ -39,12 +40,13 @@ import java.util.UUID;
 public class PayrollCalcService {
 
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2);
-    private static final BigDecimal HUNDRED = new BigDecimal("100");
 
     private final JdbcTemplate jdbc;
     private final PayrollParameterService parameters;
     private final PayrollRunService runs;
     private final ObjectMapper objectMapper;
+    private final PayrollElementService elements;
+    private final PayrollAccountService accounts;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -151,16 +153,45 @@ public class PayrollCalcService {
         return get(id);
     }
 
-    /** Locks the month and posts its payroll entry, the same as a payroll run typed with these totals. */
+    /** Replaces the DRAFT's variables (elements and product commissions) and recalculates it. */
+    @Transactional
+    public PayrollDtos.CalcRun saveVariables(UUID id, List<PayrollCoreDtos.Variable> variables) {
+        UUID orgId = org();
+        Row run = draft(orgId, id);
+        elements.replaceVariables(orgId, id, variables);
+        compute(orgId, id, YearMonth.parse(run.period()));
+        return get(id);
+    }
+
+    /** Adds a spreadsheet's variables to the DRAFT and recalculates it; nothing is added when a row is wrong. */
+    @Transactional
+    public PayrollCoreDtos.ImportResult importVariables(UUID id, String filename, byte[] bytes) {
+        UUID orgId = org();
+        Row run = draft(orgId, id);
+        PayrollCoreDtos.ImportResult r = elements.importVariables(orgId, id, filename, bytes);
+        if (r.added() > 0) compute(orgId, id, YearMonth.parse(run.period()));
+        return r;
+    }
+
+    /** The calculated month whose validation posted this payroll run (from its journal entry), if any. */
+    public PayrollDtos.CalcRun byPayrollRun(UUID payrollRunId) {
+        UUID orgId = org();
+        List<UUID> found = jdbc.queryForList("SELECT id FROM payroll_calc_run WHERE organization_id = ? AND payroll_run_id = ? AND deleted_at IS NULL",
+                UUID.class, orgId, payrollRunId);
+        if (found.isEmpty()) throw new ResourceNotFoundException("No calculated month posted this payroll run");
+        return load(orgId, found.get(0), false);
+    }
+
+    /** Locks the month and posts its payroll entry: one line per element and cost center, from the breakdown. */
     @Transactional
     public PayrollDtos.CalcRun validate(UUID id) {
         UUID orgId = org();
         Row run = draft(orgId, id);
         PayrollDtos.CalcRun c = load(orgId, id, true);
         if (c.payslips().isEmpty()) throw new IllegalArgumentException("No payslip to validate: no employee was employed in " + run.period());
-        PayrollDtos.Run posted = runs.save(null, new PayrollDtos.RunRequest(run.period(), YearMonth.parse(run.period()).atEndOfMonth(),
-                c.grossSalaries(), c.employeeSocial(), c.incomeTax(), c.advances(), c.employerSocial(), allocations(c.payslips()),
-                "Paie calculée dans Bento (" + c.employees() + " bulletins)"));
+        PayrollDtos.Run posted = runs.postCalculated(new PayrollDtos.RunRequest(run.period(), YearMonth.parse(run.period()).atEndOfMonth(),
+                c.grossSalaries(), c.employeeSocial(), c.incomeTax(), c.advances(), c.employerSocial(), List.of(),
+                "Paie calculée dans Bento (" + c.employees() + " bulletins)"), accounts.entryLines(orgId, id, run.period()));
         jdbc.update("""
                 UPDATE payroll_calc_run SET status = 'VALIDATED', payroll_run_id = ?, validated_at = now(), validated_by = ?,
                     updated_at = now(), version = version + 1 WHERE id = ?
@@ -193,15 +224,20 @@ public class PayrollCalcService {
 
     /** Recalculates every payslip of the run; refused (and nothing saved) when a parameter is missing. */
     private void compute(UUID orgId, UUID runId, YearMonth month) {
-        PayrollParameters p = parameters.at(month.atEndOfMonth());
+        PayrollParameters p = parameters.at(orgId, month.atEndOfMonth());
         Map<UUID, List<PayrollEngine.Item>> items = new HashMap<>();
         jdbc.query("SELECT * FROM payslip_item WHERE organization_id = ? AND calc_run_id = ? ORDER BY position", rs -> {
             items.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new PayrollEngine.Item(
                     rs.getString("kind"), rs.getString("label"), rs.getBigDecimal("quantity"), rs.getBigDecimal("amount")));
         }, orgId, runId);
+        List<PayrollEngine.EmployeeInput> staff = employees(orgId, month);
+        Map<String, PayrollElementService.Def> defs = elements.definitions(orgId);
+        Map<UUID, List<PayrollEngine.Element>> els = elements.resolve(orgId, runId, staff, defs, p);
+        Map<String, String[]> accountOf = accounts.accounts(orgId, defs);
         List<PayrollEngine.Result> results = new ArrayList<>();
-        for (PayrollEngine.EmployeeInput e : employees(orgId, month)) {
-            PayrollEngine.Result r = PayrollEngine.calculate(e, items.getOrDefault(e.id(), List.of()), p, month);
+        for (PayrollEngine.EmployeeInput e : staff) {
+            PayrollEngine.Result r = PayrollEngine.calculate(e, items.getOrDefault(e.id(), List.of()), els.getOrDefault(e.id(), List.of()),
+                    p, month);
             if (r != null) results.add(r);
         }
         p.check();
@@ -214,24 +250,28 @@ public class PayrollCalcService {
                         marital_status, dependents, hire_date, contract_type, cost_center_id, base_salary, days_worked, days_in_month,
                         seniority_years, seniority_rate, gross, gross_cnss, cnss_employee, amo_employee, pro_expenses, net_taxable,
                         ir_before_family, family_deduction, ir, non_taxable, advances, net_pay, cnss_employer, amo_employer,
-                        family_allowance, training_tax, employer_total, warnings)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        family_allowance, training_tax, employer_total, warnings, cimr_employee, cimr_employer, ir_deductions, department,
+                        cimr_number)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                            ?, ?, ?, ?, ?)
                     RETURNING id
                     """, UUID.class, orgId, runId, e.id(), e.name(), e.cin(), e.cnssNumber(), e.jobTitle(), e.maritalStatus(),
                     e.dependents(), e.hireDate(), e.contractType(), e.costCenterId(), e.baseSalary(), r.daysWorked(), r.daysInMonth(),
                     r.seniorityYears(), r.seniorityRate(), r.gross(), r.grossCnss(), r.cnssEmployee(), r.amoEmployee(), r.proExpenses(),
                     r.netTaxable(), r.irBeforeFamily(), r.familyDeduction(), r.ir(), r.nonTaxable(), r.advances(), r.netPay(),
                     r.cnssEmployer(), r.amoEmployer(), r.familyAllowance(), r.trainingTax(), r.employerTotal(),
-                    r.warnings().isEmpty() ? null : String.join(",", r.warnings()));
+                    r.warnings().isEmpty() ? null : String.join(",", r.warnings()), r.cimrEmployee(), r.cimrEmployer(), r.irDeductions(),
+                    e.department(), e.cimrNumber());
             List<Object[]> lines = new ArrayList<>();
             for (PayrollEngine.Line l : r.lines()) {
                 lines.add(new Object[]{slip, l.position(), l.code(), l.label(), l.section(), l.base(), l.rate(), l.quantity(), l.amount(),
-                        l.parameterCode()});
+                        l.parameterCode(), l.group()});
             }
             jdbc.batchUpdate("""
-                    INSERT INTO payslip_line (payslip_id, position, code, label, section, base, rate, quantity, amount, parameter_code)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO payslip_line (payslip_id, position, code, label, section, base, rate, quantity, amount, parameter_code, grp)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, lines);
+            accounts.saveBreakdown(orgId, runId, slip, e, PayrollAccountService.breakdown(r, defs, accountOf));
         }
         jdbc.update("UPDATE payroll_calc_run SET parameters_snapshot = ?::jsonb, calculated_at = now(), updated_at = now(), "
                 + "version = version + 1 WHERE id = ?", snapshot(p), runId);
@@ -253,7 +293,9 @@ public class PayrollCalcService {
                     rs.getString("cnss_number"), rs.getString("job_title"), rs.getString("marital_status"), rs.getInt("dependents"),
                     rs.getObject("hire_date", LocalDate.class), rs.getObject("exit_date", LocalDate.class),
                     rs.getObject("seniority_date", LocalDate.class), rs.getString("contract_type"),
-                    rs.getObject("cost_center_id", UUID.class), rs.getBigDecimal("monthly_gross"), allowances.getOrDefault(id, List.of()));
+                    rs.getObject("cost_center_id", UUID.class), rs.getBigDecimal("monthly_gross"), allowances.getOrDefault(id, List.of()),
+                    rs.getString("department"), rs.getString("cimr_number"), rs.getBigDecimal("cimr_employee_rate"),
+                    rs.getBigDecimal("cimr_employer_rate"), rs.getBigDecimal("ir_home_loan_interest"), rs.getBigDecimal("ir_voluntary_pension"));
         }, orgId, month.atEndOfMonth(), month.atDay(1));
     }
 
@@ -267,22 +309,6 @@ public class PayrollCalcService {
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("The parameters could not be recorded", e);
         }
-    }
-
-    /** Each cost center's share of the pay and employer contributions, rounded down so they never pass 100 % (as before). */
-    static List<PayrollDtos.Allocation> allocations(List<PayrollDtos.CalcPayslip> slips) {
-        BigDecimal total = slips.stream().map(s -> s.gross().add(s.nonTaxable()).add(s.employerTotal())).reduce(ZERO, BigDecimal::add);
-        if (total.signum() <= 0) return List.of();
-        Map<UUID, BigDecimal> byCenter = new LinkedHashMap<>();
-        for (PayrollDtos.CalcPayslip s : slips) {
-            if (s.costCenterId() != null) byCenter.merge(s.costCenterId(), s.gross().add(s.nonTaxable()).add(s.employerTotal()), BigDecimal::add);
-        }
-        List<PayrollDtos.Allocation> out = new ArrayList<>();
-        byCenter.forEach((cc, amount) -> {
-            BigDecimal pct = amount.multiply(HUNDRED).divide(total, 2, RoundingMode.DOWN);
-            if (pct.signum() > 0) out.add(new PayrollDtos.Allocation(cc, pct));
-        });
-        return out;
     }
 
     // ── Loading ──
@@ -319,7 +345,7 @@ public class PayrollCalcService {
         BigDecimal gross = ZERO, social = ZERO, ir = ZERO, adv = ZERO, net = ZERO, employer = ZERO;
         for (PayrollDtos.CalcPayslip s : slips) {
             gross = gross.add(s.gross()).add(s.nonTaxable());
-            social = social.add(s.cnssEmployee()).add(s.amoEmployee());
+            social = social.add(s.cnssEmployee()).add(s.amoEmployee()).add(s.cimrEmployee());
             ir = ir.add(s.ir());
             adv = adv.add(s.advances());
             net = net.add(s.netPay());
@@ -343,7 +369,7 @@ public class PayrollCalcService {
                 lines.computeIfAbsent(rs.getObject("payslip_id", UUID.class), k -> new ArrayList<>()).add(new PayrollDtos.PayslipLine(
                         rs.getInt("position"), rs.getString("code"), rs.getString("label"), rs.getString("section"),
                         rs.getBigDecimal("base"), rs.getBigDecimal("rate"), rs.getBigDecimal("quantity"), rs.getBigDecimal("amount"),
-                        rs.getString("parameter_code")));
+                        rs.getString("parameter_code"), rs.getString("grp")));
             }, orgId, runId);
         }
         return jdbc.query("SELECT * FROM payslip WHERE organization_id = ? AND calc_run_id = ? ORDER BY employee_name", (rs, i) -> {
@@ -360,7 +386,8 @@ public class PayrollCalcService {
                     rs.getBigDecimal("advances"), rs.getBigDecimal("net_pay"), rs.getBigDecimal("cnss_employer"),
                     rs.getBigDecimal("amo_employer"), rs.getBigDecimal("family_allowance"), rs.getBigDecimal("training_tax"),
                     rs.getBigDecimal("employer_total"), w == null ? List.of() : Arrays.asList(w.split(",")),
-                    lines.getOrDefault(id, List.of()));
+                    lines.getOrDefault(id, List.of()), rs.getString("department"), rs.getString("cimr_number"),
+                    rs.getBigDecimal("cimr_employee"), rs.getBigDecimal("cimr_employer"), rs.getBigDecimal("ir_deductions"));
         }, orgId, runId);
     }
 

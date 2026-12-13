@@ -27,7 +27,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 /**
  * The calculated payroll end to end. The CNSS, AMO, family allowance, training tax, seniority and overtime values
- * are NULL in V59 ([À VÉRIFIER]): the first test proves the month is refused; the others add test rows for
+ * are NULL in V62 ([À VÉRIFIER]): the first test proves the month is refused; the others add test rows for
  * December 2026 only (removed after each test) with the figures published by secondary sources.
  */
 class PayrollEngineFlowTest extends IntegrationTestBase {
@@ -222,7 +222,7 @@ class PayrollEngineFlowTest extends IntegrationTestBase {
         assertThat(new String(pdf, 0, 5)).isEqualTo("%PDF-");
         String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(new com.lowagie.text.pdf.PdfReader(pdf)).getTextFromPage(1);
         assertThat(text).contains("BULLETIN DE PAIE", "Karim Alaoui", "BK100", "N° d'affiliation CNSS", "N° d'immatriculation CNSS",
-                "Cotisation CNSS", "Cotisation AMO", "Impôt sur le revenu", "NET À PAYER", "7 756,42", "Date de paiement : 31/12/2026");
+                "CNSS – prestations sociales", "AMO", "Impôt sur le revenu", "Total charges patronales", "NET À PAYER", "7 756,42", "Date de paiement : 31/12/2026");
         List<String> names = new ArrayList<>();
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes("/payroll-calcs/" + id + "/payslips.zip", token)))) {
             for (ZipEntry z; (z = zip.getNextEntry()) != null; ) names.add(z.getName());

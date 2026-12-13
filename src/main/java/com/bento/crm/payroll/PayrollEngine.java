@@ -18,6 +18,11 @@ import java.util.UUID;
  * the yearly scale less the family deduction → net pay (+ non-taxable, − advances) → employer CNSS, AMO,
  * family allowance and training tax.
  * <p>
+ * Pay elements (HR plan step 1) come in three groups: part of gross (subject to CNSS and IR as each element says),
+ * added to net (free up to its cap; the excess becomes taxable gross) and deducted from net. CIMR is assessed on the
+ * taxable gross and, with the employee's IR deductions (home-loan interest, voluntary pension, each within its legal
+ * limit), reduces the net taxable. Each line carries its group so the breakdown and the payslip can show it.
+ * <p>
  * Rounding: every amount is rounded to the centime, half up, where it appears, and the next steps use the
  * rounded figure, so each line can be checked by hand. A parameter not confirmed yet is recorded as missing
  * by {@link PayrollParameters}; the caller refuses the calculation with {@link PayrollParameters#check()}.
@@ -30,6 +35,18 @@ public final class PayrollEngine {
     public static final String DEDUCTION = "DEDUCTION";
     public static final String EMPLOYER = "EMPLOYER";
     public static final String INFO = "INFO";
+
+    /** The groups of the HR plan; CONTRIBUTION is the calculated group (CNSS, AMO, CIMR, IR, employer charges). */
+    public static final String G_ADD_TO_NET = "ADD_TO_NET";
+    public static final String G_GROSS = "GROSS";
+    public static final String G_CONTRIBUTION = "CONTRIBUTION";
+    public static final String G_DEDUCT_FROM_NET = "DEDUCT_FROM_NET";
+    /** Line codes the engine uses itself: an element's code may not be one of them. */
+    public static final Set<String> RESERVED_CODES = Set.of("BASE", "UNPAID_LEAVE", "SENIORITY", "OVERTIME_25", "OVERTIME_50",
+            "OVERTIME_100", "ALLOWANCE_TAXABLE", "ALLOWANCE_NON_TAXABLE", "BONUS_TAXABLE", "BONUS_NON_TAXABLE", "GROSS", "GROSS_CNSS",
+            "CNSS_EMPLOYEE", "AMO_EMPLOYEE", "CIMR_EMPLOYEE", "PRO_EXPENSES", "NET_TAXABLE_BEFORE", "IR_HOME_LOAN", "IR_PENSION",
+            "NET_TAXABLE", "IR_BEFORE_FAMILY", "FAMILY_DEDUCTION", "IR", "ADVANCE", "NET_PAY", "CNSS_EMPLOYER", "AMO_EMPLOYER",
+            "AMO_SOLIDARITY", "CIMR_EMPLOYER", "FAMILY_ALLOWANCE", "TRAINING_TAX", "EMPLOYER_TOTAL");
 
     public static final Set<String> ITEM_KINDS = Set.of("BONUS_TAXABLE", "BONUS_NON_TAXABLE", "OVERTIME_25", "OVERTIME_50",
             "OVERTIME_100", "UNPAID_LEAVE_DAYS", "ADVANCE");
@@ -44,24 +61,48 @@ public final class PayrollEngine {
     /** A one-off input of the month: quantity for overtime hours and unpaid leave days, amount for the others. */
     public record Item(String kind, String label, BigDecimal quantity, BigDecimal amount) {}
 
+    /**
+     * A pay element resolved for the employee and the month (assignment, variable or commission): amount is what it
+     * comes to before any proration; base, rate and quantity only explain it on the payslip. cap: the exempt part of an
+     * ADD_TO_NET element (null: no cap); capParameter names the legal parameter it comes from. prorate: a recurring
+     * fixed amount follows the days employed like the base.
+     */
+    public record Element(String code, String label, String group, boolean cnssSubject, boolean irSubject, BigDecimal cap,
+                          String capParameter, BigDecimal base, BigDecimal rate, BigDecimal quantity, BigDecimal amount,
+                          boolean prorate) {}
+
     /** The employee as the calculation needs them; baseSalary is the full monthly base. */
     public record EmployeeInput(UUID id, String name, String cin, String cnssNumber, String jobTitle, String maritalStatus,
                                 int dependents, LocalDate hireDate, LocalDate exitDate, LocalDate seniorityDate,
-                                String contractType, UUID costCenterId, BigDecimal baseSalary, List<Allowance> allowances) {}
+                                String contractType, UUID costCenterId, BigDecimal baseSalary, List<Allowance> allowances,
+                                String department, String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
+                                BigDecimal homeLoanInterest, BigDecimal voluntaryPension) {
 
-    /** One step of the payslip. base, rate and quantity are null when they do not apply. */
+        /** Without department, CIMR and IR deductions. */
+        public EmployeeInput(UUID id, String name, String cin, String cnssNumber, String jobTitle, String maritalStatus,
+                             int dependents, LocalDate hireDate, LocalDate exitDate, LocalDate seniorityDate,
+                             String contractType, UUID costCenterId, BigDecimal baseSalary, List<Allowance> allowances) {
+            this(id, name, cin, cnssNumber, jobTitle, maritalStatus, dependents, hireDate, exitDate, seniorityDate, contractType,
+                    costCenterId, baseSalary, allowances, null, null, null, null, null, null);
+        }
+    }
+
+    /** One step of the payslip. base, rate and quantity are null when they do not apply; group is null for the subtotals. */
     public record Line(int position, String code, String label, String section, BigDecimal base, BigDecimal rate,
-                       BigDecimal quantity, BigDecimal amount, String parameterCode) {}
+                       BigDecimal quantity, BigDecimal amount, String parameterCode, String group) {}
 
     /**
      * The month calculated. gross: taxable gross; grossCnss: what the CNSS, AMO, family allowance and training
-     * tax are assessed on; nonTaxable: allowances and bonuses free of IR, added to the net.
+     * tax are assessed on; nonTaxable: allowances and bonuses free of IR, added to the net; advances: everything deducted
+     * from the net (advances and the DEDUCT_FROM_NET elements); irDeductions: home-loan interest and voluntary pension
+     * taken off the net taxable.
      */
     public record Result(EmployeeInput employee, int daysWorked, int daysInMonth, int seniorityYears, BigDecimal seniorityRate,
                          BigDecimal gross, BigDecimal grossCnss, BigDecimal cnssEmployee, BigDecimal amoEmployee,
                          BigDecimal proExpenses, BigDecimal netTaxable, BigDecimal irBeforeFamily, BigDecimal familyDeduction,
                          BigDecimal ir, BigDecimal nonTaxable, BigDecimal advances, BigDecimal netPay, BigDecimal cnssEmployer,
                          BigDecimal amoEmployer, BigDecimal familyAllowance, BigDecimal trainingTax, BigDecimal employerTotal,
+                         BigDecimal cimrEmployee, BigDecimal cimrEmployer, BigDecimal irDeductions,
                          List<Line> lines, List<String> warnings) {
 
         /** What the employer books as salary (6171): taxable gross plus the non-taxable allowances. */
@@ -71,18 +112,39 @@ public final class PayrollEngine {
     }
 
     /** Collects the lines in order. */
-    private static final class Lines {
+    static final class Lines {
         final List<Line> out = new ArrayList<>();
 
         BigDecimal add(String code, String label, String section, BigDecimal base, BigDecimal rate, BigDecimal qty,
                        BigDecimal amount, String param) {
-            out.add(new Line(out.size() + 1, code, label, section, base, rate, qty, amount, param));
+            return add(code, label, section, base, rate, qty, amount, param, groupOf(code, section));
+        }
+
+        BigDecimal add(String code, String label, String section, BigDecimal base, BigDecimal rate, BigDecimal qty,
+                       BigDecimal amount, String param, String group) {
+            out.add(new Line(out.size() + 1, code, label, section, base, rate, qty, amount, param, group));
             return amount;
+        }
+
+        static String groupOf(String code, String section) {
+            if (INFO.equals(section)) return null;
+            if (EMPLOYER.equals(section)) return G_CONTRIBUTION;
+            return switch (code) {
+                case "ALLOWANCE_NON_TAXABLE", "BONUS_NON_TAXABLE" -> G_ADD_TO_NET;
+                case "CNSS_EMPLOYEE", "AMO_EMPLOYEE", "CIMR_EMPLOYEE", "IR" -> G_CONTRIBUTION;
+                case "ADVANCE" -> G_DEDUCT_FROM_NET;
+                default -> G_GROSS;
+            };
         }
     }
 
     /** The employee's month, or null when they were not employed any day of it. */
     public static Result calculate(EmployeeInput e, List<Item> items, PayrollParameters p, YearMonth month) {
+        return calculate(e, items, List.of(), p, month);
+    }
+
+    /** The employee's month with pay elements, or null when they were not employed any day of it. */
+    public static Result calculate(EmployeeInput e, List<Item> items, List<Element> elements, PayrollParameters p, YearMonth month) {
         LocalDate first = month.atDay(1);
         LocalDate last = month.atEndOfMonth();
         LocalDate from = e.hireDate().isAfter(first) ? e.hireDate() : first;
@@ -92,6 +154,7 @@ public final class PayrollEngine {
             throw new IllegalArgumentException(e.name() + ": the base salary is missing");
         }
         items = items == null ? List.of() : items;
+        elements = elements == null ? List.of() : elements;
         int days = (int) ChronoUnit.DAYS.between(from, to) + 1;
         int monthDays = month.lengthOfMonth();
         boolean fullMonth = days == monthDays;
@@ -177,6 +240,46 @@ public final class PayrollEngine {
             if (taxable) taxableExtra = taxableExtra.add(amount);
             else nonTaxable = nonTaxable.add(amount);
         }
+        // Pay elements: part of gross (subject as the element says) or added to net (exempt up to the cap, the excess
+        // taxable and subject to CNSS). Deductions from net come after the IR.
+        List<Element> fromNet = new ArrayList<>();
+        for (Element el : elements) {
+            if (G_DEDUCT_FROM_NET.equals(el.group())) {
+                fromNet.add(el);
+                continue;
+            }
+            if (el.amount() == null || el.amount().signum() < 0) {
+                throw new IllegalArgumentException(e.name() + ": " + el.label() + " cannot be negative");
+            }
+            BigDecimal amount = el.prorate() && !fullMonth
+                    ? money(el.amount().multiply(daysQ).divide(BigDecimal.valueOf(monthDays), 10, RoundingMode.HALF_UP))
+                    : money(el.amount());
+            if (amount.signum() == 0) continue;
+            if (G_GROSS.equals(el.group())) {
+                l.add(el.code(), el.label() + (el.irSubject() ? "" : " (non imposable)"), GAIN, el.base(), el.rate(), el.quantity(),
+                        amount, null, el.irSubject() ? G_GROSS : G_ADD_TO_NET);
+                if (el.irSubject()) {
+                    taxableExtra = taxableExtra.add(amount);
+                    if (!el.cnssSubject()) cnssAdjust = cnssAdjust.subtract(amount);
+                } else {
+                    nonTaxable = nonTaxable.add(amount);
+                    if (el.cnssSubject()) cnssAdjust = cnssAdjust.add(amount);
+                }
+            } else {
+                BigDecimal exempt = el.cap() == null ? amount : amount.min(money(el.cap()).max(ZERO));
+                BigDecimal excess = amount.subtract(exempt);
+                if (exempt.signum() > 0) {
+                    l.add(el.code(), el.label() + " (exonéré)", GAIN, el.base(), el.rate(), el.quantity(), exempt,
+                            el.capParameter(), G_ADD_TO_NET);
+                    nonTaxable = nonTaxable.add(exempt);
+                }
+                if (excess.signum() > 0) {
+                    l.add(el.code() + "_EXCESS", el.label() + " (au-delà du plafond)", GAIN, money(el.cap()), null, null, excess,
+                            el.capParameter(), G_GROSS);
+                    taxableExtra = taxableExtra.add(excess);
+                }
+            }
+        }
 
         // 5. Gross.
         BigDecimal gross = baseEarned.add(seniority).add(overtime).add(taxableExtra);
@@ -193,6 +296,13 @@ public final class PayrollEngine {
         BigDecimal amoRate = p.get(PayrollParameters.AMO_EMPLOYEE);
         BigDecimal amo = l.add("AMO_EMPLOYEE", "Cotisation AMO", DEDUCTION, grossCnss, amoRate, null,
                 money(grossCnss.multiply(amoRate)), PayrollParameters.AMO_EMPLOYEE);
+        // CIMR: the rates of the employer's CIMR contract, on the taxable gross.
+        BigDecimal cimrRate = rateOrZero(e.cimrEmployeeRate());
+        BigDecimal cimr = ZERO;
+        if (cimrRate.signum() > 0) {
+            cimr = l.add("CIMR_EMPLOYEE", "Cotisation CIMR (retraite complémentaire)", DEDUCTION, gross, cimrRate, null,
+                    money(gross.multiply(cimrRate)), null);
+        }
 
         // 7. Professional expenses: 35 % or 25 % of the taxable gross by the yearly threshold, capped.
         BigDecimal threshold = p.get(PayrollParameters.PRO_EXPENSES_THRESHOLD_YEAR);
@@ -204,8 +314,28 @@ public final class PayrollEngine {
         l.add("PRO_EXPENSES", "Frais professionnels" + (pro.compareTo(cap) == 0 && cap.signum() > 0 ? " (plafond)" : ""),
                 INFO, gross, proRate, null, pro, rateCode);
 
-        // 8. Net taxable.
-        BigDecimal netTaxable = gross.subtract(pro).subtract(cnss).subtract(amo).max(ZERO);
+        // 8. Net taxable, less the employee's IR deductions within their legal limits (CGI art. 28-II and 28-III-A).
+        BigDecimal netTaxable = gross.subtract(pro).subtract(cnss).subtract(amo).subtract(cimr).max(ZERO);
+        BigDecimal irDeductions = ZERO;
+        BigDecimal loan = money(e.homeLoanInterest());
+        BigDecimal pension = money(e.voluntaryPension());
+        if (loan.signum() > 0 || pension.signum() > 0) {
+            BigDecimal before = netTaxable;
+            l.add("NET_TAXABLE_BEFORE", "Salaire net imposable avant déductions", INFO, null, null, null, before, null);
+            if (loan.signum() > 0) {
+                BigDecimal capRate = p.get(PayrollParameters.IR_HOME_LOAN_CAP_RATE);
+                BigDecimal d = loan.min(money(before.multiply(capRate)));
+                irDeductions = irDeductions.add(l.add("IR_HOME_LOAN", "Intérêts du prêt pour l'habitation principale (déduits)",
+                        INFO, loan, capRate, null, d, PayrollParameters.IR_HOME_LOAN_CAP_RATE));
+            }
+            if (pension.signum() > 0) {
+                BigDecimal capRate = p.get(PayrollParameters.IR_PENSION_CAP_RATE);
+                BigDecimal d = pension.min(money(before.multiply(capRate)));
+                irDeductions = irDeductions.add(l.add("IR_PENSION", "Cotisations de retraite volontaire (déduites)",
+                        INFO, pension, capRate, null, d, PayrollParameters.IR_PENSION_CAP_RATE));
+            }
+            netTaxable = before.subtract(irDeductions).max(ZERO);
+        }
         l.add("NET_TAXABLE", "Salaire net imposable", INFO, null, null, null, netTaxable, null);
 
         // 9. IR: yearly scale on the net taxable × 12, ÷ 12, less the family deduction.
@@ -236,7 +366,14 @@ public final class PayrollEngine {
             l.add("ADVANCE", i.label() == null || i.label().isBlank() ? "Avance sur salaire" : i.label().trim(), DEDUCTION,
                     null, null, null, amount, null);
         }
-        BigDecimal net = gross.add(nonTaxable).subtract(cnss).subtract(amo).subtract(ir).subtract(advances);
+        for (Element el : fromNet) {
+            BigDecimal amount = money(el.amount());
+            if (amount.signum() < 0) throw new IllegalArgumentException(e.name() + ": " + el.label() + " cannot be negative");
+            if (amount.signum() == 0) continue;
+            advances = advances.add(amount);
+            l.add(el.code(), el.label(), DEDUCTION, el.base(), el.rate(), el.quantity(), amount, null, G_DEDUCT_FROM_NET);
+        }
+        BigDecimal net = gross.add(nonTaxable).subtract(cnss).subtract(amo).subtract(cimr).subtract(ir).subtract(advances);
         if (net.signum() < 0) throw new IllegalArgumentException(e.name() + ": the deductions are more than the pay");
         l.add("NET_PAY", "Net à payer", INFO, null, null, null, net, null);
 
@@ -256,7 +393,12 @@ public final class PayrollEngine {
         BigDecimal tfpRate = p.get(PayrollParameters.TRAINING_TAX_EMPLOYER);
         BigDecimal tfp = l.add("TRAINING_TAX", "Taxe de formation professionnelle", EMPLOYER, grossCnss, tfpRate, null,
                 money(grossCnss.multiply(tfpRate)), PayrollParameters.TRAINING_TAX_EMPLOYER);
-        BigDecimal employer = cnssEr.add(amoEr).add(sol).add(af).add(tfp);
+        BigDecimal cimrErRate = rateOrZero(e.cimrEmployerRate());
+        BigDecimal cimrEr = ZERO;
+        if (cimrErRate.signum() > 0) {
+            cimrEr = l.add("CIMR_EMPLOYER", "CIMR (patronale)", EMPLOYER, gross, cimrErRate, null, money(gross.multiply(cimrErRate)), null);
+        }
+        BigDecimal employer = cnssEr.add(amoEr).add(sol).add(af).add(tfp).add(cimrEr);
         l.add("EMPLOYER_TOTAL", "Total charges patronales", INFO, null, null, null, employer, null);
 
         // Warnings: they never block.
@@ -268,7 +410,8 @@ public final class PayrollEngine {
         if (blank(e.cnssNumber())) warnings.add("MISSING_CNSS_NUMBER");
 
         return new Result(e, days, monthDays, years, seniorityRate, gross, grossCnss, cnss, amo, pro, netTaxable, irBefore, family,
-                ir, nonTaxable, advances, net, cnssEr, amoEr.add(sol), af, tfp, employer, List.copyOf(l.out), List.copyOf(warnings));
+                ir, nonTaxable, advances, net, cnssEr, amoEr.add(sol), af, tfp, employer, cimr, cimrEr, irDeductions,
+                List.copyOf(l.out), List.copyOf(warnings));
     }
 
     /** The yearly IR on a yearly net taxable income, bracket by bracket. */
@@ -294,6 +437,10 @@ public final class PayrollEngine {
     private static BigDecimal sumQuantity(List<Item> items, String kind) {
         return items.stream().filter(i -> i.kind().equals(kind) && i.quantity() != null)
                 .map(Item::quantity).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static BigDecimal rateOrZero(BigDecimal r) {
+        return r == null || r.signum() < 0 ? BigDecimal.ZERO : r;
     }
 
     static BigDecimal money(BigDecimal v) {
