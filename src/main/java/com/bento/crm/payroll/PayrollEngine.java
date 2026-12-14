@@ -42,7 +42,7 @@ public final class PayrollEngine {
     public static final String G_CONTRIBUTION = "CONTRIBUTION";
     public static final String G_DEDUCT_FROM_NET = "DEDUCT_FROM_NET";
     /** Line codes the engine uses itself: an element's code may not be one of them. */
-    public static final Set<String> RESERVED_CODES = Set.of("BASE", "UNPAID_LEAVE", "SENIORITY", "OVERTIME_25", "OVERTIME_50",
+    public static final Set<String> RESERVED_CODES = Set.of("BASE", "UNPAID_LEAVE", "SICK_WAITING", "SICK_CNSS", "CNSS_LEAVE", "SENIORITY", "OVERTIME_25", "OVERTIME_50",
             "OVERTIME_100", "ALLOWANCE_TAXABLE", "ALLOWANCE_NON_TAXABLE", "BONUS_TAXABLE", "BONUS_NON_TAXABLE", "GROSS", "GROSS_CNSS",
             "CNSS_EMPLOYEE", "AMO_EMPLOYEE", "CIMR_EMPLOYEE", "PRO_EXPENSES", "NET_TAXABLE_BEFORE", "IR_HOME_LOAN", "IR_PENSION",
             "NET_TAXABLE", "IR_BEFORE_FAMILY", "FAMILY_DEDUCTION", "IR", "ADVANCE", "NET_PAY", "CNSS_EMPLOYER", "AMO_EMPLOYER",
@@ -111,6 +111,23 @@ public final class PayrollEngine {
         }
     }
 
+    /** A kind of day the employer does not pay, its payslip line and default label. */
+    record Absence(String kind, String code, String label) {}
+
+    /** In payslip order. The HR leave and sick-leave records generate all but the unpaid days HR may also enter. */
+    static final List<Absence> ABSENCES = List.of(
+            new Absence("UNPAID_LEAVE_DAYS", "UNPAID_LEAVE", "Absences non rémunérées"),
+            new Absence("SICK_WAITING_DAYS", "SICK_WAITING", "Maladie – délai de carence non payé"),
+            new Absence("SICK_CNSS_DAYS", "SICK_CNSS", "Absence maladie – indemnisée par la CNSS"),
+            new Absence("CNSS_LEAVE_DAYS", "CNSS_LEAVE", "Congé indemnisé par la CNSS"));
+
+    /** The items' own label when they all share one (for example "Congé de maternité"), else the default. */
+    private static String absenceLabel(List<Item> items, Absence a) {
+        List<String> labels = items.stream().filter(i -> i.kind().equals(a.kind()))
+                .map(i -> i.label() == null || i.label().isBlank() ? a.label() : i.label().trim()).distinct().toList();
+        return labels.size() == 1 ? labels.get(0) : a.label();
+    }
+
     /** Collects the lines in order. */
     static final class Lines {
         final List<Line> out = new ArrayList<>();
@@ -166,15 +183,20 @@ public final class PayrollEngine {
         BigDecimal base = money(e.baseSalary());
         BigDecimal prorated = fullMonth ? base : money(base.multiply(daysQ).divide(BigDecimal.valueOf(monthDays), 10, RoundingMode.HALF_UP));
         l.add("BASE", "Salaire de base", GAIN, base, null, daysQ, prorated, null);
-        BigDecimal leaveDays = sumQuantity(items, "UNPAID_LEAVE_DAYS");
+        // Days not paid by the employer (unpaid leave, sick days, leave the CNSS pays): the base for one calendar day each.
+        BigDecimal absentDays = ZERO;
+        for (Absence a : ABSENCES) absentDays = absentDays.add(sumQuantity(items, a.kind()));
+        if (absentDays.compareTo(daysQ) > 0) {
+            throw new IllegalArgumentException(e.name() + ": more days of absence than days employed");
+        }
         BigDecimal leave = ZERO;
-        if (leaveDays.signum() > 0) {
-            if (leaveDays.compareTo(daysQ) > 0) {
-                throw new IllegalArgumentException(e.name() + ": more unpaid leave days than days employed");
-            }
-            BigDecimal daily = money(base.divide(BigDecimal.valueOf(monthDays), 10, RoundingMode.HALF_UP));
-            leave = money(daily.multiply(leaveDays)).min(prorated);
-            l.add("UNPAID_LEAVE", "Absences non rémunérées", GAIN, daily, null, leaveDays, leave.negate(), null);
+        BigDecimal daily = money(base.divide(BigDecimal.valueOf(monthDays), 10, RoundingMode.HALF_UP));
+        for (Absence a : ABSENCES) {
+            BigDecimal q = sumQuantity(items, a.kind());
+            if (q.signum() <= 0) continue;
+            BigDecimal amount = money(daily.multiply(q)).min(prorated.subtract(leave));
+            leave = leave.add(amount);
+            l.add(a.code(), absenceLabel(items, a), GAIN, daily, null, q, amount.negate(), null);
         }
         BigDecimal baseEarned = prorated.subtract(leave);
 

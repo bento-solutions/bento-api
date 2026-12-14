@@ -37,6 +37,15 @@ public final class PayrollParameters {
     public static final String IR_HOME_LOAN_CAP_RATE = "IR_HOME_LOAN_CAP_RATE";
     public static final String IR_PENSION_CAP_RATE = "IR_PENSION_CAP_RATE";
     public static final String LEGAL_HOURS_MONTH = "LEGAL_HOURS_MONTH";
+    // HR step 3: paid leave (Code du travail art. 231–232) and sick leave (dahir 1-72-184 art. 33–34, CT art. 271).
+    public static final String LEAVE_DAYS_PER_MONTH = "LEAVE_DAYS_PER_MONTH";
+    public static final String LEAVE_ELIGIBILITY_MONTHS = "LEAVE_ELIGIBILITY_MONTHS";
+    public static final String LEAVE_SENIORITY_DAYS = "LEAVE_SENIORITY_DAYS";
+    public static final String LEAVE_SENIORITY_YEARS = "LEAVE_SENIORITY_YEARS";
+    public static final String LEAVE_ANNUAL_MAX = "LEAVE_ANNUAL_MAX";
+    public static final String SICK_WAITING_DAYS = "SICK_WAITING_DAYS";
+    public static final String SICK_CNSS_NOTICE_DAYS = "SICK_CNSS_NOTICE_DAYS";
+    public static final String SICK_CERTIFICATE_AFTER_DAYS = "SICK_CERTIFICATE_AFTER_DAYS";
     public static final String IR_SCALE = "IR_ANNUAL";
     public static final String SENIORITY_SCALE = "SENIORITY";
     public static final String OVERTIME_SCALE = "OVERTIME";

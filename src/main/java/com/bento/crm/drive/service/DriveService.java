@@ -61,6 +61,9 @@ public class DriveService {
     public static final String BANK_STATEMENTS = "BANK_STATEMENTS";
     public static final String CLIENTS = "CLIENTS";
     public static final String RECEIVED = "RECEIVED";
+    /** Employees' documents (HR): one folder each under "Salariés", for users with the HR (ledger) rights. */
+    public static final String EMPLOYEES = "EMPLOYEES";
+    private static final String HR_AUTHORITY = "LEDGER_READ";
 
     /** Which authority lets a user see files attached to each kind of record. */
     private static final Map<String, String> OWNER_AUTHORITY = Map.of(
@@ -72,7 +75,8 @@ public class DriveService {
             "PURCHASE_ORDER", "PURCHASE_ORDERS_READ",
             "TICKET", "TICKETS_READ",
             "PARTNER", "PARTNERS_READ",
-            "INBOUND_DOCUMENT", "INVOICES_READ");
+            "INBOUND_DOCUMENT", "INVOICES_READ",
+            "EMPLOYEE", HR_AUTHORITY);
 
     private static final int MAX_TAGS = 20;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -362,6 +366,13 @@ public class DriveService {
                 .orElseThrow(() -> new ResourceNotFoundException("Partner not found"));
         DriveFolder clients = systemFolder(orgId, CLIENTS, null);
         return ensure(orgId, "PARTNER:" + partnerId, displayName(partner), clients.getId(), null, partnerId);
+    }
+
+    /** An employee's own folder under "Salariés", created on first use; only HR users see it. */
+    @Transactional
+    public DriveFolder employeeFolder(UUID orgId, UUID employeeId, String employeeName) {
+        DriveFolder root = ensure(orgId, EMPLOYEES, "Salariés", null, HR_AUTHORITY, null);
+        return ensure(orgId, "EMPLOYEE:" + employeeId, employeeName, root.getId(), HR_AUTHORITY, null);
     }
 
     private DriveFolder monthFolder(UUID orgId, DriveFolder parent, YearMonth month) {

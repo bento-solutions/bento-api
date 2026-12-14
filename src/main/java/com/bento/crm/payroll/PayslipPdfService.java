@@ -150,6 +150,15 @@ public class PayslipPdfService {
         info(who, "Salaire de base mensuel", amount(s.baseSalary()));
         info(who, "Jours rémunérés", s.daysWorked() + " / " + s.daysInMonth());
         info(who, "N° CIMR", s.cimrNumber() == null ? "—" : s.cimrNumber());
+        if (s.daysPresent() != null) {
+            // HR step 3: days present, paid leave taken and left, sick days split by who pays them (mandatory mentions).
+            info(who, "Jours de présence", String.valueOf(s.daysPresent()));
+            info(who, "Congés payés pris", days(s.paidLeaveDays()) + " j");
+            info(who, "Solde de congés payés", s.paidLeaveBalance() == null ? "—" : days(s.paidLeaveBalance()) + " j");
+            int sick = nz(s.sickDaysEmployer()) + nz(s.sickDaysCnss()) + nz(s.sickDaysUnpaid());
+            info(who, "Arrêt maladie", sick == 0 ? "—" : sick + " j : carence payée " + nz(s.sickDaysEmployer()) + " j, non payée "
+                    + nz(s.sickDaysUnpaid()) + " j, indemnisés CNSS " + nz(s.sickDaysCnss()) + " j");
+        }
         doc.add(who);
         doc.add(spacer());
 
@@ -368,6 +377,17 @@ public class PayslipPdfService {
 
     private static String orMissing(String s) {
         return s == null || s.isBlank() ? "non renseigné" : s;
+    }
+
+    private static int nz(Integer v) {
+        return v == null ? 0 : v;
+    }
+
+    /** 1.5 → "1,5", 2.0 → "2". */
+    private static String days(java.math.BigDecimal v) {
+        if (v == null) return "0";
+        return v.stripTrailingZeros().scale() <= 0 ? v.setScale(0, java.math.RoundingMode.HALF_UP).toPlainString()
+                : v.setScale(1, java.math.RoundingMode.HALF_UP).toPlainString().replace('.', ',');
     }
 
     private static String capitalize(String s) {

@@ -221,6 +221,29 @@ public class HrService {
         return out;
     }
 
+    /**
+     * Each employee's manager: their unit's manager, or the nearest parent unit's when the unit has none or the
+     * employee manages it themselves. Employees without a unit or a manager above them are left out.
+     */
+    public Map<UUID, UUID> managers(UUID orgId) {
+        Map<UUID, UUID> out = new HashMap<>();
+        jdbc.query("""
+                WITH RECURSIVE up AS (
+                    SELECT e.id AS emp, u.parent_id, u.manager_employee_id AS mgr, 0 AS depth
+                    FROM employee e JOIN hr_org_unit u ON u.id = e.org_unit_id AND u.deleted_at IS NULL
+                    WHERE e.organization_id = ? AND e.deleted_at IS NULL
+                    UNION ALL
+                    SELECT up.emp, p.parent_id, p.manager_employee_id, up.depth + 1
+                    FROM up JOIN hr_org_unit p ON p.id = up.parent_id AND p.deleted_at IS NULL
+                    WHERE up.depth < 4
+                )
+                SELECT DISTINCT ON (emp) emp, mgr FROM up WHERE mgr IS NOT NULL AND mgr <> emp ORDER BY emp, depth
+                """, rs -> {
+            out.put(rs.getObject("emp", UUID.class), rs.getObject("mgr", UUID.class));
+        }, orgId);
+        return out;
+    }
+
     /** Each unit's name and its parents' names, the unit first. */
     Map<UUID, List<String>> unitPaths(UUID orgId) {
         Map<UUID, Object[]> raw = new HashMap<>();

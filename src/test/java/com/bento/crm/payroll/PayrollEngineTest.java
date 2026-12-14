@@ -190,7 +190,7 @@ class PayrollEngineTest {
         assertThat(line(r, "UNPAID_LEAVE").amount()).isEqualByComparingTo("-400.00");   // 200.00 a day
         assertThat(r.gross()).isEqualByComparingTo("5800.00");
         assertThatThrownBy(() -> run(employee("6200", 0, LocalDate.of(2026, 12, 30)), item("UNPAID_LEAVE_DAYS", "3", null)))
-                .hasMessageContaining("unpaid leave");
+                .hasMessageContaining("days of absence");
     }
 
     // ── Allowances, advances, net ──

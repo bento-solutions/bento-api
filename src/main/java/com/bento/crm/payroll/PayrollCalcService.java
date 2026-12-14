@@ -48,6 +48,7 @@ public class PayrollCalcService {
     private final PayrollElementService elements;
     private final PayrollAccountService accounts;
     private final HrService hr;
+    private final HrLeaveService leave;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -233,6 +234,8 @@ public class PayrollCalcService {
         }, orgId, runId);
         // HR step 2: the salary in force at the month's end and the cost centre of the employee's unit.
         List<PayrollEngine.EmployeeInput> staff = hr.forPayroll(orgId, month, employees(orgId, month));
+        // HR step 3: approved leave and sick leave give the days off the gross and what the payslip shows.
+        Map<UUID, HrLeaveDtos.PayrollMonth> absences = leave.forPayroll(orgId, month, staff);
         Map<String, PayrollElementService.Def> defs = elements.definitions(orgId);
         Map<UUID, List<PayrollEngine.Element>> els = elements.resolve(orgId, runId, staff, defs, p, hr.departments(orgId), hr.housing(orgId));
         Map<String, String[]> accountOf = accounts.accounts(orgId, defs);
@@ -244,8 +247,10 @@ public class PayrollCalcService {
         }
         List<PayrollEngine.Result> results = new ArrayList<>();
         for (PayrollEngine.EmployeeInput e : staff) {
-            PayrollEngine.Result r = PayrollEngine.calculate(e, items.getOrDefault(e.id(), List.of()), els.getOrDefault(e.id(), List.of()),
-                    p, month);
+            List<PayrollEngine.Item> own = new ArrayList<>(items.getOrDefault(e.id(), List.of()));
+            HrLeaveDtos.PayrollMonth away = absences.get(e.id());
+            if (away != null) own.addAll(away.items());
+            PayrollEngine.Result r = PayrollEngine.calculate(e, own, els.getOrDefault(e.id(), List.of()), p, month);
             if (r != null) results.add(r);
         }
         p.check();
@@ -253,15 +258,17 @@ public class PayrollCalcService {
         jdbc.update("DELETE FROM payslip WHERE organization_id = ? AND calc_run_id = ?", orgId, runId);
         for (PayrollEngine.Result r : results) {
             PayrollEngine.EmployeeInput e = r.employee();
+            HrLeaveDtos.PayrollMonth away = absences.get(e.id());
             UUID slip = jdbc.queryForObject("""
                     INSERT INTO payslip (organization_id, calc_run_id, employee_id, employee_name, cin, cnss_number, job_title,
                         marital_status, dependents, hire_date, contract_type, cost_center_id, base_salary, days_worked, days_in_month,
                         seniority_years, seniority_rate, gross, gross_cnss, cnss_employee, amo_employee, pro_expenses, net_taxable,
                         ir_before_family, family_deduction, ir, non_taxable, advances, net_pay, cnss_employer, amo_employer,
                         family_allowance, training_tax, employer_total, warnings, cimr_employee, cimr_employer, ir_deductions, department,
-                        cimr_number)
+                        cimr_number, days_present, paid_leave_days, paid_leave_balance, sick_days_employer, sick_days_cnss,
+                        sick_days_unpaid, other_absence_days)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                            ?, ?, ?, ?, ?)
+                            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
                     """, UUID.class, orgId, runId, e.id(), e.name(), e.cin(), e.cnssNumber(), e.jobTitle(), e.maritalStatus(),
                     e.dependents(), e.hireDate(), e.contractType(), e.costCenterId(), e.baseSalary(), r.daysWorked(), r.daysInMonth(),
@@ -269,7 +276,10 @@ public class PayrollCalcService {
                     r.netTaxable(), r.irBeforeFamily(), r.familyDeduction(), r.ir(), r.nonTaxable(), r.advances(), r.netPay(),
                     r.cnssEmployer(), r.amoEmployer(), r.familyAllowance(), r.trainingTax(), r.employerTotal(),
                     r.warnings().isEmpty() ? null : String.join(",", r.warnings()), r.cimrEmployee(), r.cimrEmployer(), r.irDeductions(),
-                    e.department(), e.cimrNumber());
+                    e.department(), e.cimrNumber(), away == null ? null : away.daysPresent(), away == null ? null : away.paidLeaveDays(),
+                    away == null ? null : away.paidLeaveBalance(), away == null ? null : away.sickDaysEmployer(),
+                    away == null ? null : away.sickDaysCnss(), away == null ? null : away.sickDaysUnpaid(),
+                    away == null ? null : away.otherAbsenceDays());
             List<Object[]> lines = new ArrayList<>();
             for (PayrollEngine.Line l : r.lines()) {
                 lines.add(new Object[]{slip, l.position(), l.code(), l.label(), l.section(), l.base(), l.rate(), l.quantity(), l.amount(),
@@ -395,7 +405,10 @@ public class PayrollCalcService {
                     rs.getBigDecimal("amo_employer"), rs.getBigDecimal("family_allowance"), rs.getBigDecimal("training_tax"),
                     rs.getBigDecimal("employer_total"), w == null ? List.of() : Arrays.asList(w.split(",")),
                     lines.getOrDefault(id, List.of()), rs.getString("department"), rs.getString("cimr_number"),
-                    rs.getBigDecimal("cimr_employee"), rs.getBigDecimal("cimr_employer"), rs.getBigDecimal("ir_deductions"));
+                    rs.getBigDecimal("cimr_employee"), rs.getBigDecimal("cimr_employer"), rs.getBigDecimal("ir_deductions"),
+                    (Integer) rs.getObject("days_present"), rs.getBigDecimal("paid_leave_days"), rs.getBigDecimal("paid_leave_balance"),
+                    (Integer) rs.getObject("sick_days_employer"), (Integer) rs.getObject("sick_days_cnss"),
+                    (Integer) rs.getObject("sick_days_unpaid"), rs.getBigDecimal("other_absence_days"));
         }, orgId, runId);
     }
 

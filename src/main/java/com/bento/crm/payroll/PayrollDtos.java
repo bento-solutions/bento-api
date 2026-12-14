@@ -160,7 +160,10 @@ public final class PayrollDtos {
                               BigDecimal ir, BigDecimal nonTaxable, BigDecimal advances, BigDecimal netPay, BigDecimal cnssEmployer,
                               BigDecimal amoEmployer, BigDecimal familyAllowance, BigDecimal trainingTax, BigDecimal employerTotal,
                               List<String> warnings, List<PayslipLine> lines, String department, String cimrNumber,
-                              BigDecimal cimrEmployee, BigDecimal cimrEmployer, BigDecimal irDeductions) {}
+                              BigDecimal cimrEmployee, BigDecimal cimrEmployer, BigDecimal irDeductions,
+                              // HR step 3 (null on months calculated before): days present, paid leave taken and left, sick days.
+                              Integer daysPresent, BigDecimal paidLeaveDays, BigDecimal paidLeaveBalance, Integer sickDaysEmployer,
+                              Integer sickDaysCnss, Integer sickDaysUnpaid, BigDecimal otherAbsenceDays) {}
 
     /**
      * A month calculated in Bento. grossSalaries: taxable gross plus non-taxable allowances (6171); the totals are

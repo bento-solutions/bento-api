@@ -52,6 +52,9 @@ public class PayrollAccountService {
     static {
         PAY_LINES.put("BASE", "Salaire de base");
         PAY_LINES.put("UNPAID_LEAVE", "Absences non rémunérées");
+        PAY_LINES.put("SICK_WAITING", "Maladie – délai de carence non payé");
+        PAY_LINES.put("SICK_CNSS", "Absence maladie – indemnisée par la CNSS");
+        PAY_LINES.put("CNSS_LEAVE", "Congé indemnisé par la CNSS");
         PAY_LINES.put("SENIORITY", "Prime d'ancienneté");
         PAY_LINES.put("OVERTIME_25", "Heures supplémentaires 25 %");
         PAY_LINES.put("OVERTIME_50", "Heures supplémentaires 50 %");
@@ -63,6 +66,9 @@ public class PayrollAccountService {
         PAY_LINES.put("ADVANCE", "Avances sur salaire");
         PAY_LINES.put("NET_PAY", "Salaires nets à payer");
     }
+
+    private static final java.util.Set<String> ABSENCE_CODES = PayrollEngine.ABSENCES.stream()
+            .map(PayrollEngine.Absence::code).collect(java.util.stream.Collectors.toSet());
 
     private static final String SALARIES = "6171";
     private static final String PAYABLE = "4432";
@@ -275,7 +281,8 @@ public class PayrollAccountService {
             BigDecimal employer = (BigDecimal) b.get("employer_amount");
             String debit = (String) b.get("debit_account");
             String credit = (String) b.get("credit_account");
-            String postCode = code.equals("UNPAID_LEAVE") ? "BASE" : code;
+            // Days not paid (unpaid leave, sick days, leave the CNSS pays) are netted into the base's line.
+            String postCode = ABSENCE_CODES.contains(code) ? "BASE" : code;
             // One line sums several employees: the element's own label, without one payslip's detail (cap part, years).
             labels.putIfAbsent(postCode, PAY_LINES.containsKey(postCode) ? PAY_LINES.get(postCode) : entryLabel((String) b.get("label")));
             switch (group) {
