@@ -48,6 +48,7 @@ public class ApiTokenService {
 
     private final ApiTokenRepository tokenRepository;
     private final AppUserRepository userRepository;
+    private final com.bento.crm.access.AccessService accessService;
 
     private record Cached(ApiTokenPrincipal principal, Instant at) {
     }
@@ -79,7 +80,7 @@ public class ApiTokenService {
         }
         AppUser owner = userRepository.findByOrganizationIdAndId(orgId, userId)
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
-        Set<Permission> ownerPermissions = Permission.forRole(owner.getRole());
+        Set<Permission> ownerPermissions = accessService.permissions(orgId, owner.getId(), owner.getRole());
         Set<String> accepted = new LinkedHashSet<>();
         for (String s : scopes) {
             ApiScope scope = ApiScope.of(s).orElseThrow(() -> new IllegalArgumentException("Unknown scope " + s));
@@ -162,8 +163,9 @@ public class ApiTokenService {
         return principal;
     }
 
-    private static ApiTokenPrincipal toPrincipal(ApiToken t, AppUser owner) {
-        Set<Permission> ownerPermissions = Permission.forRole(owner.getRole());
+    private ApiTokenPrincipal toPrincipal(ApiToken t, AppUser owner) {
+        // A token never holds more than its owner's current rights: their job role's access roles, or their Bento role's.
+        Set<Permission> ownerPermissions = accessService.permissions(owner.getOrganizationId(), owner.getId(), owner.getRole());
         Set<String> authorities = t.getScopes().stream()
                 .map(ApiScope::of).flatMap(Optional::stream)
                 .flatMap(s -> s.permissions().stream())

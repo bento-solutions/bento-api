@@ -45,4 +45,13 @@ public class UserResponseDto {
 
     @JsonProperty("last_active_at")
     private String lastActiveAt;
+
+    /** The signed-in user's rights (login and /auth/me only): their job role's access roles, or their Bento role's. */
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.List<String> authorities;
+
+    /** The signed-in user's job role code (login and /auth/me only); absent while they keep their Bento role's rights. */
+    @JsonProperty("job_role")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String jobRole;
 }

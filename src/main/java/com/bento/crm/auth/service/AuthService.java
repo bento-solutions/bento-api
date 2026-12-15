@@ -57,6 +57,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
+    private final com.bento.crm.access.AccessService accessService;
 
     @Value("${JWT_ACCESS_TOKEN_EXPIRY:900000}")
     private long accessTokenExpiryMs;
@@ -253,7 +254,9 @@ public class AuthService {
     }
 
     private LoginResponse mintTokens(AppUser user, UUID replacedTokenId) {
-        String accessToken = jwtService.generateAccessToken(user.getId(), user.getOrganizationId(), user.getRole());
+        java.util.Set<com.bento.crm.common.model.Permission> permissions =
+                accessService.permissions(user.getOrganizationId(), user.getId(), user.getRole());
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getOrganizationId(), user.getRole(), permissions);
         String refreshTokenValue = jwtService.generateRefreshToken(user.getId(), user.getOrganizationId());
 
         RefreshToken refreshToken = RefreshToken.builder()
@@ -265,6 +268,8 @@ public class AuthService {
         refreshTokenRepository.save(refreshToken);
 
         UserResponseDto userDto = userMapper.toResponseDto(user);
+        userDto.setAuthorities(permissions.stream().map(com.bento.crm.common.model.Permission::getAuthority).sorted().toList());
+        userDto.setJobRole(accessService.jobRoleCode(user.getOrganizationId(), user.getId()));
 
         return LoginResponse.builder()
                 .accessToken(accessToken)

@@ -21,8 +21,8 @@ import java.util.UUID;
 @Tag(name = "Payroll engine")
 public class PayrollEngineController {
 
-    private static final String READ = "hasAuthority('LEDGER_READ')";
-    private static final String WRITE = "hasAuthority('LEDGER_WRITE')";
+    private static final String READ = "hasAuthority('PAYROLL_READ')";
+    private static final String WRITE = "hasAuthority('PAYROLL_WRITE')";
     /** Changing the organization's payroll parameters, commission rates and accounts (each change kept with who and when). */
     private static final String SETTINGS = "hasAuthority('PAYROLL_SETTINGS_WRITE')";
 

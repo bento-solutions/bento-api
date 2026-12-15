@@ -111,6 +111,9 @@ public abstract class IntegrationTestBase {
     @Autowired
     private JdbcTemplate testJdbc;
 
+    @Autowired
+    private com.bento.crm.access.AccessService accessService;
+
     protected int testSequence = 0;
 
     @BeforeEach
@@ -162,6 +165,18 @@ public abstract class IntegrationTestBase {
                         + "VALUES (?, ?, ?, ?, ?, ?)",
                 userId, orgId, accountId, email, "Test " + role.name(), role.name());
         return jwtService.generateAccessToken(userId, orgId, role);
+    }
+
+    /**
+     * A fresh access token for the user behind {@code accessToken}, carrying their current job role and access roles,
+     * as the next sign-in or refresh would.
+     */
+    protected String reissue(String accessToken) throws Exception {
+        UUID orgId = orgIdOf(accessToken);
+        UUID userId = userIdOf(accessToken);
+        com.bento.crm.common.model.UserRole role = com.bento.crm.common.model.UserRole.valueOf(
+                testJdbc.queryForObject("SELECT role FROM app_user WHERE id = ?", String.class, userId));
+        return jwtService.generateAccessToken(userId, orgId, role, accessService.permissions(orgId, userId, role));
     }
 
     private com.fasterxml.jackson.databind.JsonNode claimsOf(String accessToken) throws Exception {

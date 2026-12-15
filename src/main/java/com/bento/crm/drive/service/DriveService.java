@@ -63,7 +63,7 @@ public class DriveService {
     public static final String RECEIVED = "RECEIVED";
     /** Employees' documents (HR): one folder each under "Salariés", for users with the HR (ledger) rights. */
     public static final String EMPLOYEES = "EMPLOYEES";
-    private static final String HR_AUTHORITY = "LEDGER_READ";
+    private static final String HR_AUTHORITY = "HR_READ";
 
     /** Which authority lets a user see files attached to each kind of record. */
     private static final Map<String, String> OWNER_AUTHORITY = Map.of(

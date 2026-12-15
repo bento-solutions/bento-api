@@ -35,9 +35,9 @@ public enum ApiScope {
     /** Create and update tasks. Never delete. */
     TASKS_WRITE("tasks:write", Set.of(Permission.TASKS_READ, Permission.TASKS_CREATE, Permission.TASKS_WRITE)),
     /** Read employees and payroll runs, and compute a month's payroll without saving it. */
-    PAYROLL_READ("payroll:read", Set.of(Permission.LEDGER_READ)),
+    PAYROLL_READ("payroll:read", Set.of(Permission.PAYROLL_READ, Permission.HR_READ)),
     /** Save payroll runs (each posts its ledger entry) and edit employees. Never delete. */
-    PAYROLL_WRITE("payroll:write", Set.of(Permission.LEDGER_READ, Permission.LEDGER_WRITE)),
+    PAYROLL_WRITE("payroll:write", Set.of(Permission.PAYROLL_READ, Permission.PAYROLL_WRITE, Permission.HR_READ, Permission.HR_WRITE)),
     /** Read the ledger: trial balance, general ledger, partner balances, financial statements, VAT totals. */
     LEDGER_READ("ledger:read", Set.of(Permission.LEDGER_READ)),
     /** Read the cash plan: cash today and the weeks ahead. */

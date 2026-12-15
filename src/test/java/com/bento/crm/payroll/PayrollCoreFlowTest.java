@@ -91,7 +91,14 @@ class PayrollCoreFlowTest extends IntegrationTestBase {
     @Test
     void onlyThePayrollSettingsRightChangesTheOrganizationsParametersAndEachChangeIsKept() throws Exception {
         String admin = signUpAndLogin();
-        String manager = tokenForNewUser(orgIdOf(admin), UserRole.MANAGER);
+        // A payroll officer works the payroll but can't change its settings.
+        String officer = tokenForNewUser(orgIdOf(admin), UserRole.MANAGER);
+        String officerJob = null;
+        for (JsonNode j : json(get("/access/job-roles"), admin, null, 200)) {
+            if (j.get("code").asText().equals("PAYROLL_OFFICER")) officerJob = j.get("id").asText();
+        }
+        json(put("/access/users/" + userIdOf(officer)), admin, "{\"jobRoleId\": \"" + officerJob + "\"}", 200);
+        String manager = reissue(officer);
         assertThat(json(get("/payroll-settings/access"), admin, null, 200).get("canWrite").asBoolean()).isTrue();
         assertThat(json(get("/payroll-settings/access"), manager, null, 200).get("canWrite").asBoolean()).isFalse();
 

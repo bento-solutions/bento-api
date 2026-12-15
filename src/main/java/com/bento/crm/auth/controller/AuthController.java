@@ -32,6 +32,7 @@ public class AuthController {
     private final AccountService accountService;
     private final UserService userService;
     private final JwtProperties jwtProperties;
+    private final com.bento.crm.access.AccessService accessService;
 
     @PostMapping("/login")
     @Operation(summary = "Login with email and password", description = "Authenticate and receive JWT tokens")
@@ -143,6 +144,11 @@ public class AuthController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         UUID userId = UUID.fromString(authentication.getName());
-        return ResponseEntity.ok(userService.getUserById(userId));
+        UserResponseDto me = userService.getUserById(userId);
+        // The rights this session's token carries, so the screens show and hide exactly what the server allows.
+        me.setAuthorities(authentication.getAuthorities().stream()
+                .map(org.springframework.security.core.GrantedAuthority::getAuthority).sorted().toList());
+        me.setJobRole(accessService.jobRoleCode(me.getOrganizationId(), userId));
+        return ResponseEntity.ok(me);
     }
 }

@@ -17,8 +17,8 @@ import java.util.UUID;
 @Tag(name = "HR")
 public class HrController {
 
-    private static final String READ = "hasAuthority('LEDGER_READ')";
-    private static final String WRITE = "hasAuthority('LEDGER_WRITE')";
+    private static final String READ = "hasAuthority('HR_READ')";
+    private static final String WRITE = "hasAuthority('HR_WRITE')";
 
     private final HrService hr;
 
