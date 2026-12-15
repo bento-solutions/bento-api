@@ -61,6 +61,31 @@ public class AccessService {
         return r.jobRoleId == null ? Permission.forRole(role != null ? role : r.role) : AccessCatalog.permissions(r.accessRoles());
     }
 
+    /**
+     * HR step 4: someone who accepted the invitation HR sent from an employee's profile is linked to that employee at
+     * their first sign-in, and, if no admin has set their access yet, gets the Employee job role (Pointage only).
+     * Logged with no actor: Bento did it on HR's invitation.
+     */
+    @Transactional
+    public void claimInvitedEmployee(UUID orgId, UUID userId) {
+        List<UUID> linked = jdbc.queryForList("""
+                UPDATE employee e SET user_id = i.accepted_user_id, updated_at = now() FROM user_invitation i
+                WHERE e.invitation_id = i.id AND i.accepted_user_id = ? AND e.organization_id = ? AND e.user_id IS NULL
+                    AND e.deleted_at IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM employee x WHERE x.organization_id = e.organization_id AND x.user_id = i.accepted_user_id
+                                    AND x.deleted_at IS NULL)
+                RETURNING e.id""", UUID.class, userId, orgId);
+        if (linked.isEmpty()) return;
+        Integer set = jdbc.queryForObject("SELECT count(*) FROM access_user WHERE user_id = ?", Integer.class, userId);
+        if (set != null && set > 0) return;
+        ensureJobRoles(orgId);
+        UUID employee = jdbc.queryForObject("SELECT id FROM access_job_role WHERE organization_id = ? AND code = 'EMPLOYEE'", UUID.class, orgId);
+        String role = jdbc.queryForObject("SELECT role FROM app_user WHERE id = ?", String.class, userId);
+        jdbc.update("INSERT INTO access_user (user_id, organization_id, job_role_id, added_roles, removed_roles, updated_at) "
+                + "VALUES (?, ?, ?, '', '', now())", userId, orgId, employee);
+        audit(orgId, null, "USER_ACCESS", userId, employee, "ROLE:" + role, "EMPLOYEE");
+    }
+
     /** The job role code of a user, or null when they keep their Bento role's rights. */
     public String jobRoleCode(UUID orgId, UUID userId) {
         List<String> codes = jdbc.queryForList("""

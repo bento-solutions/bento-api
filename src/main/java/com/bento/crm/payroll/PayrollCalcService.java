@@ -46,6 +46,7 @@ public class PayrollCalcService {
     private final PayrollRunService runs;
     private final ObjectMapper objectMapper;
     private final PayrollElementService elements;
+    private final HrTimeService time;
     private final PayrollAccountService accounts;
     private final HrService hr;
     private final HrLeaveService leave;
@@ -189,6 +190,7 @@ public class PayrollCalcService {
     public PayrollDtos.CalcRun validate(UUID id) {
         UUID orgId = org();
         Row run = draft(orgId, id);
+        time.requireConfirmed(orgId, YearMonth.parse(run.period()));
         PayrollDtos.CalcRun c = load(orgId, id, true);
         if (c.payslips().isEmpty()) throw new IllegalArgumentException("No payslip to validate: no employee was employed in " + run.period());
         PayrollDtos.Run posted = runs.postCalculated(new PayrollDtos.RunRequest(run.period(), YearMonth.parse(run.period()).atEndOfMonth(),
@@ -236,6 +238,8 @@ public class PayrollCalcService {
         List<PayrollEngine.EmployeeInput> staff = hr.forPayroll(orgId, month, employees(orgId, month));
         // HR step 3: approved leave and sick leave give the days off the gross and what the payslip shows.
         Map<UUID, HrLeaveDtos.PayrollMonth> absences = leave.forPayroll(orgId, month, staff);
+        // HR step 4: the validated overtime of a month whose time HR has confirmed.
+        Map<UUID, List<PayrollEngine.Item>> overtime = time.forPayroll(orgId, month);
         Map<String, PayrollElementService.Def> defs = elements.definitions(orgId);
         Map<UUID, List<PayrollEngine.Element>> els = elements.resolve(orgId, runId, staff, defs, p, hr.departments(orgId), hr.housing(orgId));
         Map<String, String[]> accountOf = accounts.accounts(orgId, defs);
@@ -250,6 +254,7 @@ public class PayrollCalcService {
             List<PayrollEngine.Item> own = new ArrayList<>(items.getOrDefault(e.id(), List.of()));
             HrLeaveDtos.PayrollMonth away = absences.get(e.id());
             if (away != null) own.addAll(away.items());
+            own.addAll(overtime.getOrDefault(e.id(), List.of()));
             PayrollEngine.Result r = PayrollEngine.calculate(e, own, els.getOrDefault(e.id(), List.of()), p, month);
             if (r != null) results.add(r);
         }

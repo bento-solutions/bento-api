@@ -254,6 +254,8 @@ public class AuthService {
     }
 
     private LoginResponse mintTokens(AppUser user, UUID replacedTokenId) {
+        // HR step 4: an employee invited from their profile is linked to it (Employee job role) at their first sign-in.
+        accessService.claimInvitedEmployee(user.getOrganizationId(), user.getId());
         java.util.Set<com.bento.crm.common.model.Permission> permissions =
                 accessService.permissions(user.getOrganizationId(), user.getId(), user.getRole());
         String accessToken = jwtService.generateAccessToken(user.getId(), user.getOrganizationId(), user.getRole(), permissions);

@@ -46,6 +46,8 @@ public final class PayrollParameters {
     public static final String SICK_WAITING_DAYS = "SICK_WAITING_DAYS";
     public static final String SICK_CNSS_NOTICE_DAYS = "SICK_CNSS_NOTICE_DAYS";
     public static final String SICK_CERTIFICATE_AFTER_DAYS = "SICK_CERTIFICATE_AFTER_DAYS";
+    /** Annual overtime hours per employee (HR step 4); only warns, NULL until verified. */
+    public static final String OVERTIME_ANNUAL_HOURS = "OVERTIME_ANNUAL_HOURS";
     public static final String IR_SCALE = "IR_ANNUAL";
     public static final String SENIORITY_SCALE = "SENIORITY";
     public static final String OVERTIME_SCALE = "OVERTIME";
