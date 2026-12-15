@@ -104,6 +104,13 @@ public class HrTimeService {
                 .orElseThrow(() -> new ResourceNotFoundException("No employee record is linked to your account: ask HR to link it"));
     }
 
+    /** Whether someone reports (in Hierarchies) to the employee linked to this user: who sees Validation. */
+    public boolean managesTeam(UUID orgId, UUID userId) {
+        if (orgId == null || userId == null) return false;
+        return emps(orgId, " AND e.user_id = ?", userId).stream().findFirst()
+                .map(e -> !team(orgId, e.id()).isEmpty()).orElse(false);
+    }
+
     /** The employees whose manager (from Hierarchies) is this employee. */
     private Set<UUID> team(UUID orgId, UUID managerId) {
         Set<UUID> out = new HashSet<>();
@@ -272,11 +279,13 @@ public class HrTimeService {
     private TeamRow row(UUID orgId, Emp e, LocalDate monday) {
         Sheet s = sheet(orgId, e.id(), monday).orElse(null);
         if (s == null) return new TeamRow(e.id(), e.name(), null, "MISSING", BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
-                BigDecimal.ZERO, e.weeklyHours(), null);
+                BigDecimal.ZERO, e.weeklyHours(), null, BigDecimal.ZERO);
         Collection<TimeRules.Day> days = stored(s.id()).values();
-        TimeRules.Overtime o = days.stream().reduce(TimeRules.Overtime.NONE, TimeRules.Overtime::plus, TimeRules.Overtime::plus);
-        BigDecimal hours = days.stream().map(d -> TimeRules.nz(d.hours())).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new TeamRow(e.id(), e.name(), s.id(), s.status(), hours, o.h25(), o.h50(), o.h100(), e.weeklyHours(), s.submittedAt());
+        Set<LocalDate> absent = absent(calendar(orgId, e.id(), monday, Set.of()));
+        List<TimeRules.Day> counted = days.stream().filter(d -> !absent.contains(d.date())).toList();
+        TimeRules.Overtime o = overtimeOf(counted);
+        return new TeamRow(e.id(), e.name(), s.id(), s.status(), hoursOf(counted), o.h25(), o.h50(), o.h100(), e.weeklyHours(),
+                s.submittedAt(), notCounted(days, absent));
     }
 
     /** A team member's week (their manager), or anyone's (HR). */
@@ -461,7 +470,7 @@ public class HrTimeService {
         BigDecimal hours = jdbc.queryForObject("""
                 SELECT coalesce(sum(d.overtime_25 + d.overtime_50 + d.overtime_100), 0) FROM hr_timesheet t
                 JOIN hr_timesheet_day d ON d.timesheet_id = t.id WHERE t.organization_id = ? AND d.work_date BETWEEN ? AND ?
-                """, BigDecimal.class, orgId, month.atDay(1), month.atEndOfMonth());
+                """ + COUNTED, BigDecimal.class, orgId, month.atDay(1), month.atEndOfMonth());
         if (hours != null && hours.signum() > 0) {
             throw new IllegalArgumentException("Confirm the time of " + month + " (HR management, Time) before validating its payroll: "
                     + hours.stripTrailingZeros().toPlainString() + " h of overtime are in its timesheets");
@@ -539,20 +548,54 @@ public class HrTimeService {
 
     // ── Helpers ──
 
+    /**
+     * A timesheet day counts only when no approved leave and no active sick leave covers it: hours typed on a leave day
+     * stay on the timesheet but are not worked time (no total, no overtime, nothing paid). Used with t and d aliases.
+     */
+    static final String COUNTED = """
+              AND NOT EXISTS (SELECT 1 FROM hr_leave_request r WHERE r.employee_id = t.employee_id AND r.status = 'APPROVED'
+                              AND d.work_date BETWEEN r.start_date AND r.end_date)
+              AND NOT EXISTS (SELECT 1 FROM hr_sick_leave sl WHERE sl.employee_id = t.employee_id AND sl.status = 'ACTIVE'
+                              AND d.work_date BETWEEN sl.start_date AND sl.end_date)
+            """;
+
+    /** The days of the week an approved leave or an active sick leave covers. */
+    private static Set<LocalDate> absent(List<DayInfo> calendar) {
+        Set<LocalDate> out = new HashSet<>();
+        calendar.forEach(c -> { if (c.leave() != null || c.sick()) out.add(c.date()); });
+        return out;
+    }
+
+    private static BigDecimal hoursOf(Collection<TimeRules.Day> days) {
+        return days.stream().map(d -> TimeRules.nz(d.hours())).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    private static TimeRules.Overtime overtimeOf(Collection<TimeRules.Day> days) {
+        return days.stream().reduce(TimeRules.Overtime.NONE, TimeRules.Overtime::plus, TimeRules.Overtime::plus);
+    }
+
+    /** The hours (normal and overtime) typed on leave days: kept, not counted. */
+    private static BigDecimal notCounted(Collection<TimeRules.Day> days, Set<LocalDate> absent) {
+        List<TimeRules.Day> off = days.stream().filter(d -> absent.contains(d.date())).toList();
+        return hoursOf(off).add(overtimeOf(off).total());
+    }
+
     private Timesheet load(UUID orgId, Emp e, LocalDate monday, boolean own) {
         Sheet s = sheet(orgId, e.id(), monday).orElse(null);
         Map<LocalDate, TimeRules.Day> stored = s == null ? Map.of() : stored(s.id());
         List<DayEntry> days = stored.values().stream().sorted(Comparator.comparing(TimeRules.Day::date))
                 .map(d -> new DayEntry(d.date(), d.hours(), d.ot25(), d.ot50(), d.ot100(), d.reason(), d.note())).toList();
-        TimeRules.Overtime o = stored.values().stream().reduce(TimeRules.Overtime.NONE, TimeRules.Overtime::plus, TimeRules.Overtime::plus);
-        BigDecimal hours = stored.values().stream().map(d -> TimeRules.nz(d.hours())).reduce(BigDecimal.ZERO, BigDecimal::add);
         Set<LocalDate> locked = locked(orgId, monday);
         List<DayInfo> calendar = calendar(orgId, e.id(), monday, locked);
+        Set<LocalDate> absent = absent(calendar);
+        List<TimeRules.Day> counted = stored.values().stream().filter(d -> !absent.contains(d.date())).toList();
+        TimeRules.Overtime o = overtimeOf(counted);
+        BigDecimal hours = hoursOf(counted);
         boolean open = s == null || "DRAFT".equals(s.status()) || "RETURNED".equals(s.status());
         boolean editable = own && open && locked.size() < 7;
         return new Timesheet(s == null ? null : s.id(), e.id(), e.name(), monday, s == null ? "DRAFT" : s.status(), days, calendar, hours,
                 o.h25(), o.h50(), o.h100(), e.weeklyHours(), s == null ? null : s.submittedAt(), s == null ? null : s.decidedByName(),
-                s == null ? null : s.decidedAt(), s == null ? null : s.decisionNote(), editable);
+                s == null ? null : s.decidedAt(), s == null ? null : s.decisionNote(), editable, notCounted(stored.values(), absent));
     }
 
     private List<DayInfo> calendar(UUID orgId, UUID employeeId, LocalDate monday, Set<LocalDate> locked) {
@@ -645,7 +688,7 @@ public class HrTimeService {
     private Map<UUID, TimeRules.Overtime> overtime(UUID orgId, LocalDate from, LocalDate to, boolean validated) {
         Map<UUID, TimeRules.Overtime> out = new HashMap<>();
         jdbc.query("SELECT t.employee_id, d.* FROM hr_timesheet t JOIN hr_timesheet_day d ON d.timesheet_id = t.id "
-                + "WHERE t.organization_id = ? AND d.work_date BETWEEN ? AND ? AND (t.status = 'VALIDATED') = ?", rs -> {
+                + "WHERE t.organization_id = ? AND d.work_date BETWEEN ? AND ? AND (t.status = 'VALIDATED') = ?" + COUNTED, rs -> {
             TimeRules.Day d = new TimeRules.Day(rs.getObject("work_date", LocalDate.class), rs.getBigDecimal("hours"),
                     rs.getBigDecimal("overtime_25"), rs.getBigDecimal("overtime_50"), rs.getBigDecimal("overtime_100"), null, null);
             out.merge(rs.getObject("employee_id", UUID.class), TimeRules.Overtime.NONE.plus(d), TimeRules.Overtime::plus);

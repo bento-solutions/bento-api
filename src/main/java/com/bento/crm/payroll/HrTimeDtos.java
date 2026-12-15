@@ -28,10 +28,14 @@ public final class HrTimeDtos {
      * A week. id null: nothing saved yet. editable: the viewer may change it now (their own DRAFT or RETURNED week, no
      * day in a confirmed month). expectedHours: the employee's weekly hours from their profile.
      */
+    /*
+     * Hours typed on a day of approved leave or sick leave stay on the timesheet but are not worked time: they count in
+     * no total and no overtime (HR month, payroll). notCountedHours: those hours (normal and overtime) of the week.
+     */
     public record Timesheet(UUID id, UUID employeeId, String employeeName, LocalDate weekStart, String status, List<DayEntry> days,
                             List<DayInfo> calendar, BigDecimal hours, BigDecimal overtime25, BigDecimal overtime50,
                             BigDecimal overtime100, BigDecimal expectedHours, Instant submittedAt, String decidedByName,
-                            Instant decidedAt, String decisionNote, boolean editable) {}
+                            Instant decidedAt, String decisionNote, boolean editable, BigDecimal notCountedHours) {}
 
     public record WeekRequest(@NotNull @Size(max = 7) List<@Valid DayEntry> days) {}
 
@@ -58,7 +62,8 @@ public final class HrTimeDtos {
 
     /** status MISSING: nothing saved for the week. */
     public record TeamRow(UUID employeeId, String name, UUID timesheetId, String status, BigDecimal hours, BigDecimal overtime25,
-                          BigDecimal overtime50, BigDecimal overtime100, BigDecimal expectedHours, Instant submittedAt) {}
+                          BigDecimal overtime50, BigDecimal overtime100, BigDecimal expectedHours, Instant submittedAt,
+                          BigDecimal notCountedHours) {}
 
     public record TeamWeek(LocalDate weekStart, List<TeamRow> rows) {}
 

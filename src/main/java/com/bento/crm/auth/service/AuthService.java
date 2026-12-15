@@ -58,6 +58,8 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
     private final com.bento.crm.access.AccessService accessService;
+    /** A provider: the payroll services sit above auth, so this stays out of the start-up graph. */
+    private final org.springframework.beans.factory.ObjectProvider<com.bento.crm.payroll.HrTimeService> hrTime;
 
     @Value("${JWT_ACCESS_TOKEN_EXPIRY:900000}")
     private long accessTokenExpiryMs;
@@ -272,6 +274,7 @@ public class AuthService {
         UserResponseDto userDto = userMapper.toResponseDto(user);
         userDto.setAuthorities(permissions.stream().map(com.bento.crm.common.model.Permission::getAuthority).sorted().toList());
         userDto.setJobRole(accessService.jobRoleCode(user.getOrganizationId(), user.getId()));
+        userDto.setTeamManager(hrTime.getObject().managesTeam(user.getOrganizationId(), user.getId()));
 
         return LoginResponse.builder()
                 .accessToken(accessToken)

@@ -51,6 +51,11 @@ public class UserResponseDto {
     private java.util.List<String> authorities;
 
     /** The signed-in user's job role code (login and /auth/me only); absent while they keep their Bento role's rights. */
+    /** Login and /auth/me only: someone reports to this user's employee record in Hierarchies (they see Validation). */
+    @JsonProperty("team_manager")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean teamManager;
+
     @JsonProperty("job_role")
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String jobRole;

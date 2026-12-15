@@ -265,6 +265,25 @@ class HrTimeFlowTest extends IntegrationTestBase {
         JsonNode w = json(get("/self/timesheets/2026-12-21"), karim, null, 200);
         assertThat(w.get("calendar").get(0).get("leave").asText()).isEqualTo("Congé payé annuel");
 
+        // Hours typed on a leave day stay on the timesheet but are not worked time: no total, no overtime, nothing paid.
+        w = json(put("/self/timesheets/2026-12-21"), karim, week(day("2026-12-21", "8", "2", "0", "0", "Inventaire"),
+                day("2026-12-24", "8", "1", "0", "0", "Livraison")), 200);
+        assertThat(w.get("days")).hasSize(2);
+        assertThat(w.get("hours").decimalValue()).isEqualByComparingTo("8");
+        assertThat(w.get("overtime25").decimalValue()).isEqualByComparingTo("1");
+        assertThat(w.get("notCountedHours").decimalValue()).isEqualByComparingTo("10");
+        String sheet = json(post("/self/timesheets/2026-12-21/submit"), karim, null, 200).get("id").asText();
+        JsonNode row = json(get("/team/timesheets?week=2026-12-21"), salma, null, 200).get("rows").get(0);
+        assertThat(row.get("hours").decimalValue()).isEqualByComparingTo("8");
+        assertThat(row.get("notCountedHours").decimalValue()).isEqualByComparingTo("10");
+        json(post("/timesheets/" + sheet + "/validate"), salma, null, 200);
+        JsonNode k = by(json(get("/hr/time/2026-12"), admin, null, 200).get("rows"), "employeeId").get(karimEmp);
+        assertThat(k.get("overtime25").decimalValue()).isEqualByComparingTo("1");
+
+        // Validation shows only to managers: someone reports to Salma, no one to Karim.
+        assertThat(json(get("/auth/me"), salma, null, 200).get("team_manager").asBoolean()).isTrue();
+        assertThat(json(get("/auth/me"), karim, null, 200).get("team_manager").asBoolean()).isFalse();
+
         // HR invites Nadia from her profile; whoever accepts is linked at their first sign-in with the Employee job role.
         JsonNode invited = json(post("/employees/" + nadiaEmp + "/invite"), admin, "{}", 200);
         assertThat(invited.get("status").asText()).isEqualTo("INVITED");
