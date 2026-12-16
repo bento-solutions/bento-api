@@ -687,7 +687,7 @@ public class HrService {
             out.add(new PayrollEngine.EmployeeInput(e.id(), e.name(), e.cin(), e.cnssNumber(), e.jobTitle(), e.maritalStatus(),
                     e.dependents(), e.hireDate(), e.exitDate(), e.seniorityDate(), e.contractType(), cc, (BigDecimal) at[1],
                     e.allowances(), e.department(), e.cimrNumber(), e.cimrEmployeeRate(), e.cimrEmployerRate(), e.homeLoanInterest(),
-                    e.voluntaryPension()));
+                    e.voluntaryPension(), e.weeklyHours()));
         }
         return out;
     }

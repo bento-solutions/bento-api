@@ -177,7 +177,7 @@ class HrTimeFlowTest extends IntegrationTestBase {
         assertThat(k.get("weeksValidated").asInt()).isEqualTo(2);
         assertThat(k.get("weeksSubmitted").asInt()).isEqualTo(1);
         assertThat(k.get("pendingOvertime").decimalValue()).isEqualByComparingTo("4");
-        assertThat(month.has("annualLimit")).isFalse(); // not confirmed from an official text
+        assertThat(month.get("annualLimit").decimalValue()).isEqualByComparingTo("80"); // décret 2-04-570, art. 2 (V70)
         assertThat(month.get("confirmed").asBoolean()).isFalse();
 
         // Payroll can't be validated while the month's overtime is not confirmed.

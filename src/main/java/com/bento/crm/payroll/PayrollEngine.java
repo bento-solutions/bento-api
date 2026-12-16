@@ -76,14 +76,25 @@ public final class PayrollEngine {
                                 int dependents, LocalDate hireDate, LocalDate exitDate, LocalDate seniorityDate,
                                 String contractType, UUID costCenterId, BigDecimal baseSalary, List<Allowance> allowances,
                                 String department, String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
-                                BigDecimal homeLoanInterest, BigDecimal voluntaryPension) {
+                                BigDecimal homeLoanInterest, BigDecimal voluntaryPension, BigDecimal weeklyHours) {
+
+        /** Without the weekly hours (HR step 7: they only prorate the SMIG warning for part-time work). */
+        public EmployeeInput(UUID id, String name, String cin, String cnssNumber, String jobTitle, String maritalStatus,
+                             int dependents, LocalDate hireDate, LocalDate exitDate, LocalDate seniorityDate,
+                             String contractType, UUID costCenterId, BigDecimal baseSalary, List<Allowance> allowances,
+                             String department, String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
+                             BigDecimal homeLoanInterest, BigDecimal voluntaryPension) {
+            this(id, name, cin, cnssNumber, jobTitle, maritalStatus, dependents, hireDate, exitDate, seniorityDate, contractType,
+                    costCenterId, baseSalary, allowances, department, cimrNumber, cimrEmployeeRate, cimrEmployerRate, homeLoanInterest,
+                    voluntaryPension, null);
+        }
 
         /** Without department, CIMR and IR deductions. */
         public EmployeeInput(UUID id, String name, String cin, String cnssNumber, String jobTitle, String maritalStatus,
                              int dependents, LocalDate hireDate, LocalDate exitDate, LocalDate seniorityDate,
                              String contractType, UUID costCenterId, BigDecimal baseSalary, List<Allowance> allowances) {
             this(id, name, cin, cnssNumber, jobTitle, maritalStatus, dependents, hireDate, exitDate, seniorityDate, contractType,
-                    costCenterId, baseSalary, allowances, null, null, null, null, null, null);
+                    costCenterId, baseSalary, allowances, null, null, null, null, null, null, null);
         }
     }
 
@@ -425,8 +436,9 @@ public final class PayrollEngine {
 
         // Warnings: they never block.
         BigDecimal smig = p.optional(PayrollParameters.SMIG_HOURLY);
-        BigDecimal legal = p.optional(PayrollParameters.LEGAL_HOURS_MONTH);
-        if (smig != null && legal != null && base.compareTo(money(smig.multiply(legal))) < 0) warnings.add("BELOW_SMIG");
+        BigDecimal owed = ComplianceService.smigFor(smig, p.optional(ComplianceService.LEGAL_HOURS_YEAR),
+                p.optional(ComplianceService.LEGAL_HOURS_WEEK), e.weeklyHours());
+        if (owed != null && base.compareTo(owed) < 0) warnings.add("BELOW_SMIG");
         if (e.contractType() != null && MAYBE_EXEMPT.contains(e.contractType().toUpperCase(Locale.ROOT))) warnings.add("CHECK_EXEMPTION");
         if (blank(e.cin())) warnings.add("MISSING_CIN");
         if (blank(e.cnssNumber())) warnings.add("MISSING_CNSS_NUMBER");

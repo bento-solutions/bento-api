@@ -318,7 +318,8 @@ public class PayrollCalcService {
                     rs.getObject("seniority_date", LocalDate.class), rs.getString("contract_type"),
                     rs.getObject("cost_center_id", UUID.class), rs.getBigDecimal("monthly_gross"), allowances.getOrDefault(id, List.of()),
                     rs.getString("department"), rs.getString("cimr_number"), rs.getBigDecimal("cimr_employee_rate"),
-                    rs.getBigDecimal("cimr_employer_rate"), rs.getBigDecimal("ir_home_loan_interest"), rs.getBigDecimal("ir_voluntary_pension"));
+                    rs.getBigDecimal("cimr_employer_rate"), rs.getBigDecimal("ir_home_loan_interest"), rs.getBigDecimal("ir_voluntary_pension"),
+                    rs.getBigDecimal("weekly_hours"));
         }, orgId, month.atEndOfMonth(), month.atDay(1));
     }
 

@@ -35,6 +35,9 @@ final class EngineFixtures {
         v.put(PayrollParameters.FAMILY_DEDUCTION_MAX, new BigDecimal("3600"));
         v.put(PayrollParameters.SMIG_HOURLY, new BigDecimal("17.92"));
         v.put(PayrollParameters.LEGAL_HOURS_MONTH, new BigDecimal("191"));
+        // Code du travail art. 184 (confirmed in V70): the SMIG owed is the hourly SMIG × 2 288 h / 12, prorated below 44 h a week.
+        v.put(ComplianceService.LEGAL_HOURS_YEAR, new BigDecimal("2288"));
+        v.put(ComplianceService.LEGAL_HOURS_WEEK, new BigDecimal("44"));
         return v;
     }
 
