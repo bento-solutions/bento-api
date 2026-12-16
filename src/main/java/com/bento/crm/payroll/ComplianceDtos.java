@@ -16,7 +16,7 @@ public final class ComplianceDtos {
 
     /** The kinds of check, in the order the screen shows them. */
     public static final List<String> KINDS = List.of("SMIG", "OVERTIME_YEAR", "WORK_DAY", "LEAVE_BALANCE", "PAYSLIP_EMPLOYER",
-            "PAYSLIP_EMPLOYEE", "PARAMETER");
+            "PAYSLIP_EMPLOYEE", "CANDIDATE_RETENTION", "PARAMETER");
 
     /**
      * One finding. severity: ERROR (against the law as Bento reads it), WARNING (close to a limit, or to look at),

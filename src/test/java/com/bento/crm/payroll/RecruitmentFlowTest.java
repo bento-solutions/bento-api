@@ -105,7 +105,7 @@ class RecruitmentFlowTest extends IntegrationTestBase {
                 {"title": "Commercial terrain", "orgUnitId": "%s", "hiringManagerId": "%s", "gradeId": "%s", "contractType": "CDI",
                  "positions": 1, "education": "Bac+3 commerce", "experience": "3 ans", "skills": "Prospection, négociation",
                  "languages": "Arabe, français", "description": "Développer le portefeuille clients de Casablanca.",
-                 "weeklyHours": 44, "timeBasis": "FULL_TIME", "schedule": "DAY", "workMode": "HYBRID", "remoteDays": 1,
+                 "weeklyHours": 44, "timeBasis": "FULL_TIME", "schedule": "SHIFT", "workMode": "HYBRID", "remoteDays": 1,
                  "targetStart": "2027-02-01", "plannedSalary": 10000}""".formatted(ventes, salmaEmp, grade);
         json(post("/recruitment/openings"), admin, body.replace("\"remoteDays\": 1", "\"remoteDays\": null"), 400); // hybrid needs days
         json(post("/recruitment/openings"), admin, body.replace("\"CDI\"", "\"FREELANCE\""), 400);
@@ -206,6 +206,8 @@ class RecruitmentFlowTest extends IntegrationTestBase {
         assertThat(p.get("managerName").asText()).isEqualTo("Salma Berrada");
         assertThat(p.get("weeklyHours").decimalValue()).isEqualByComparingTo("44");
         assertThat(p.get("workMode").asText()).isEqualTo("HYBRID");
+        assertThat(p.get("timeBasis").asText()).isEqualTo("FULL_TIME"); // step 7: from the opening
+        assertThat(p.get("schedule").asText()).isEqualTo("SHIFT");
         assertThat(p.get("remoteDays").asInt()).isEqualTo(1);
         assertThat(p.get("bracketStatus").asText()).isEqualTo("ABOVE");
 

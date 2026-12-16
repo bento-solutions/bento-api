@@ -27,7 +27,8 @@ public final class HrDtos {
                                  BigDecimal weeklyHours, @Size(max = 120) String insuranceProvider,
                                  @Size(max = 60) String insuranceNumber, UUID gradeId, UUID orgUnitId, String workMode,
                                  Integer remoteDays, String housing, BigDecimal housingAmount,
-                                 @Size(max = 500) String bracketOverrideReason, @Size(max = 500) String changeNote) {}
+                                 @Size(max = 500) String bracketOverrideReason, @Size(max = 500) String changeNote,
+                                 String timeBasis, String schedule) {}
 
     /**
      * The profile as read. manager: the unit's manager (the parent unit's when the employee manages their own unit).
@@ -38,7 +39,8 @@ public final class HrDtos {
                           String insuranceNumber, UUID gradeId, String gradeCode, String gradeName, UUID orgUnitId,
                           String orgUnitName, List<String> orgUnitPath, UUID managerId, String managerName, String workMode,
                           Integer remoteDays, String housing, BigDecimal housingAmount, Bracket bracket,
-                          BigDecimal bracketPosition, String bracketStatus, CareerEvent plannedPromotion) {}
+                          BigDecimal bracketPosition, String bracketStatus, CareerEvent plannedPromotion,
+                          String timeBasis, String schedule) {}
 
     // ── Org chart ──
 

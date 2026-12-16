@@ -64,11 +64,13 @@ public class ComplianceService {
     private final JdbcTemplate jdbc;
     private final PayrollParameterService parameters;
     private final HrLeaveService leave;
+    private final RecruitmentService recruitment;
 
     record Emp(UUID id, String name, LocalDate hire, LocalDate exit, BigDecimal gross, BigDecimal weekly, String cin, String cnss,
                String jobTitle, String contract) {}
 
-    @Transactional(readOnly = true)
+    // Not read-only: the leave balances create the default leave types on first use.
+    @Transactional
     public Report report(String period) {
         YearMonth month = period == null || period.isBlank() ? YearMonth.now(HrLeaveService.ZONE) : PayrollCalcService.period(period);
         UUID orgId = TenantContext.getCurrentOrganizationId();
@@ -93,6 +95,7 @@ public class ComplianceService {
         overtime(orgId, staff, month, v, out);
         leaveBalances(staff, last, out);
         payslipMentions(orgId, staff, out);
+        candidateRetention(orgId, out);
         for (String code : REFERENCES) {
             if (v.get(code) == null) out.add(new Check("PARAMETER", "NOT_CONFIRMED", "INFO", null, null, null, null, List.of(code), null,
                     refs.containsKey(code) ? refs.get(code).sourceRef() : null));
@@ -186,6 +189,25 @@ public class ComplianceService {
                         List.of(), rs.getObject("work_date", LocalDate.class), REF_DAY));
             }, orgId, month.atDay(1), month.atEndOfMonth(), dayMax);
         }
+    }
+
+    static final String REF_RETENTION = "Loi n° 09-08, art. 3 ; délibération CNDP n° 298-AU-2014, art. 6 (durée nécessaire à la finalité)";
+
+    /**
+     * Candidates not hired whose data is kept past the organization's retention period (warning, with how many); when the
+     * organization has candidates but no period, an information that none is set.
+     */
+    private void candidateRetention(UUID orgId, List<Check> out) {
+        Integer kept = jdbc.queryForObject("SELECT count(*) FROM hr_candidate WHERE organization_id = ? AND purged_at IS NULL AND stage <> 'HIRED'",
+                Integer.class, orgId);
+        if (kept == null || kept == 0) return;
+        BigDecimal months = recruitment.retentionMonths(orgId);
+        if (months == null) {
+            out.add(new Check("CANDIDATE_RETENTION", "NOT_SET", "INFO", null, null, null, null, List.of(RecruitmentService.RETENTION), null, REF_RETENTION));
+            return;
+        }
+        int due = recruitment.due(orgId, months).size();
+        if (due > 0) out.add(new Check("CANDIDATE_RETENTION", "DUE", "WARNING", null, null, BigDecimal.valueOf(due), months, List.of(), null, REF_RETENTION));
     }
 
     private void leaveBalances(List<Emp> staff, LocalDate last, List<Check> out) {

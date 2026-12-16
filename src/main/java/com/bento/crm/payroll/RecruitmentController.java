@@ -142,4 +142,18 @@ public class RecruitmentController {
             return new HireResult(done.candidate(), done.employeeId(), done.employeeName(), done.openingStatus(), false, e.getMessage());
         }
     }
+
+    // ── Step 7: candidates' data retention (loi 09-08) ──
+
+    @GetMapping("/retention")
+    @PreAuthorize("hasAuthority('HR_READ')")
+    public RecruitmentDtos.Retention retention() {
+        return recruitment.retention();
+    }
+
+    @PostMapping("/retention/purge")
+    @PreAuthorize(WRITE)
+    public RecruitmentDtos.PurgeResult purge() {
+        return recruitment.purge();
+    }
 }

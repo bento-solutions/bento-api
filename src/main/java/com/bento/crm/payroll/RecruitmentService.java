@@ -52,6 +52,7 @@ public class RecruitmentService {
     private final DriveService drive;
     private final FileStorageService files;
     private final StoredFileRepository fileRepository;
+    private final PayrollParameterService parameters;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -445,7 +446,7 @@ public class RecruitmentService {
                    (SELECT count(*) FROM hr_candidate_event ev WHERE ev.candidate_id = c.id AND ev.kind = 'NOTE') AS notes
             FROM hr_candidate c JOIN hr_opening o ON o.id = c.opening_id
             LEFT JOIN stored_file f ON f.id = c.cv_file_id
-            WHERE c.organization_id = ? AND c.deleted_at IS NULL
+            WHERE c.organization_id = ? AND c.deleted_at IS NULL AND c.purged_at IS NULL
             """;
 
     public List<Candidate> candidates(UUID openingId) {
@@ -600,6 +601,83 @@ public class RecruitmentService {
         if (c.get("cv_file_id") != null) files.delete((UUID) c.get("cv_file_id"));
     }
 
+    // ── Retention (step 7): personal data of candidates not hired is purged after the organization's period ──
+
+    static final String RETENTION = "CANDIDATE_RETENTION_MONTHS";
+
+    /** Last activity: the latest of the candidate's changes, notes and the opening's closing. */
+    private static final String DUE = """
+            SELECT c.id, c.first_name, c.last_name, c.stage, c.deleted_at IS NOT NULL AS deleted, c.cv_file_id, o.title,
+                   GREATEST(c.updated_at::date, c.stage_changed_at::date, COALESCE(o.closed_on, DATE '1900-01-01'),
+                            COALESCE((SELECT max(ev.created_at)::date FROM hr_candidate_event ev WHERE ev.candidate_id = c.id),
+                                     DATE '1900-01-01')) AS last_activity
+            FROM hr_candidate c JOIN hr_opening o ON o.id = c.opening_id
+            WHERE c.organization_id = ? AND c.purged_at IS NULL AND c.stage <> 'HIRED'
+              AND (c.deleted_at IS NOT NULL OR c.stage = 'REJECTED' OR o.status IN ('FILLED', 'CLOSED') OR o.deleted_at IS NOT NULL)
+            """;
+
+    /** The organization's period in months, or null while it has none. */
+    BigDecimal retentionMonths(UUID orgId) {
+        return parameters.at(orgId, today()).optional(RETENTION);
+    }
+
+    /** The candidates due for purge, oldest first; none while no period is set. */
+    List<RetentionCandidate> due(UUID orgId, BigDecimal months) {
+        if (months == null) return List.of();
+        LocalDate cutoff = cutoff(months);
+        return jdbc.query("SELECT * FROM (" + DUE + ") x WHERE last_activity < ? ORDER BY last_activity, last_name", (rs, i) ->
+                new RetentionCandidate(rs.getObject("id", UUID.class), rs.getString("first_name") + " " + rs.getString("last_name"),
+                        rs.getString("title"), rs.getString("stage"), rs.getBoolean("deleted"), rs.getObject("cv_file_id") != null,
+                        rs.getObject("last_activity", LocalDate.class)), orgId, cutoff);
+    }
+
+    private static LocalDate cutoff(BigDecimal months) {
+        return today().minusMonths(months.setScale(0, RoundingMode.DOWN).longValueExact());
+    }
+
+    /** GET /recruitment/retention (HR): the period, its source, and who would be purged now. */
+    public Retention retention() {
+        if (!has("HR_READ")) throw new AccessDeniedException("Only HR can see this");
+        UUID orgId = org();
+        BigDecimal months = retentionMonths(orgId);
+        PayrollDtos.Parameter p = parameters.sheet(today()).parameters().stream().filter(x -> x.code().equals(RETENTION)).findFirst().orElse(null);
+        Integer purged = jdbc.queryForObject("SELECT count(*) FROM hr_candidate WHERE organization_id = ? AND purged_at IS NOT NULL",
+                Integer.class, orgId);
+        return new Retention(months, p == null ? null : p.status(), p == null ? null : p.sourceRef(), p == null ? null : p.sourceUrl(),
+                months == null ? null : cutoff(months), purged == null ? 0 : purged, due(orgId, months));
+    }
+
+    /**
+     * POST /recruitment/retention/purge (HR): anonymises the candidates due. Name, contact, source, salaries, interview and
+     * rejection reason are cleared, the CV file is deleted and the notes removed; the anonymous row stays so the stage
+     * counts are still right. Refused while the organization has no period.
+     */
+    @Transactional
+    public PurgeResult purge() {
+        mustWrite();
+        UUID orgId = org();
+        BigDecimal months = retentionMonths(orgId);
+        if (months == null) throw new IllegalStateException("Set the retention period first (Payroll → Settings, CANDIDATE_RETENTION_MONTHS)");
+        List<RetentionCandidate> due = due(orgId, months);
+        int removed = 0;
+        for (RetentionCandidate c : due) {
+            UUID cv = jdbc.queryForObject("SELECT cv_file_id FROM hr_candidate WHERE id = ?", UUID.class, c.id());
+            jdbc.update("""
+                    UPDATE hr_candidate SET first_name = 'Candidat', last_name = 'anonymisé', email = NULL, phone = NULL, source = NULL,
+                        cv_file_id = NULL, expected_salary = NULL, offered_salary = NULL, interview_at = NULL, rejection_reason = NULL,
+                        purged_at = now(), purged_by = ?, updated_at = now()
+                    WHERE id = ?
+                    """, user(), c.id());
+            jdbc.update("DELETE FROM hr_candidate_event WHERE candidate_id = ? AND kind = 'NOTE'", c.id());
+            jdbc.update("UPDATE hr_candidate_event SET note = NULL WHERE candidate_id = ?", c.id());
+            if (cv != null) {
+                files.delete(cv);
+                removed++;
+            }
+        }
+        return new PurgeResult(due.size(), removed, retention());
+    }
+
     // ── Hire ──
 
     /**
@@ -624,7 +702,7 @@ public class RecruitmentService {
         BigDecimal salary = r.salary() != null ? r.salary() : c.get("offered_salary") != null ? (BigDecimal) c.get("offered_salary") : o.plannedSalary();
         if (salary == null || salary.signum() <= 0) throw new IllegalArgumentException("Give the monthly salary");
         HrDtos.ProfileRequest profile = new HrDtos.ProfileRequest(null, null, null, o.weeklyHours(), null, null, o.gradeId(), o.orgUnitId(),
-                o.workMode(), o.remoteDays(), null, null, blank(r.bracketReason()), "Recrutement : " + o.title());
+                o.workMode(), o.remoteDays(), null, null, blank(r.bracketReason()), "Recrutement : " + o.title(), o.timeBasis(), o.schedule());
         PayrollDtos.EmployeeRequest req = new PayrollDtos.EmployeeRequest((String) c.get("first_name"), (String) c.get("last_name"),
                 blank(r.cin()), null, o.title(), o.orgUnitName(), o.contractType(), r.hireDate(), null, salary, null,
                 (String) c.get("email"), (String) c.get("phone"), "Recruté sur l'offre « " + o.title() + " »", 0, null, null, null,

@@ -82,4 +82,19 @@ public final class RecruitmentDtos {
     /** HR sees every opening; a hiring manager only theirs. */
     public record Overview(int openOpenings, int activeCandidates, int interviews, int offers, int hiredThisYear,
                            boolean hr, boolean canWrite) {}
+
+    // ── Step 7: candidates' data is not kept longer than needed (loi 09-08) ──
+
+    /** A candidate who was not hired and whose last activity is older than the retention period. */
+    public record RetentionCandidate(UUID id, String name, String openingTitle, String stage, boolean deleted, boolean hasCv,
+                                     LocalDate lastActivity) {}
+
+    /**
+     * months: the organization's retention period (CANDIDATE_RETENTION_MONTHS), null while it has none: nothing is
+     * purged then. status: CONFIRMED, A_VERIFIER or ORGANIZATION. cutoff: last activity before this date is due.
+     */
+    public record Retention(BigDecimal months, String status, String sourceRef, String sourceUrl, LocalDate cutoff, int purged,
+                            List<RetentionCandidate> due) {}
+
+    public record PurgeResult(int purged, int files, Retention retention) {}
 }

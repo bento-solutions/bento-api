@@ -762,7 +762,8 @@ public class HrService {
                     rs.getString("g_code"), rs.getString("g_name"), unit, path.isEmpty() ? null : path.get(path.size() - 1), path,
                     manager, manager == null ? null : names.get(manager), rs.getString("work_mode"),
                     remote == null ? null : ((Number) remote).intValue(), rs.getString("housing"), rs.getBigDecimal("housing_amount"),
-                    b, position(salary, b), grade == null ? null : bracketStatus(salary, b), planned.get(id)));
+                    b, position(salary, b), grade == null ? null : bracketStatus(salary, b), planned.get(id),
+                    rs.getString("time_basis"), rs.getString("work_schedule")));
         }, employeeId == null ? new Object[]{orgId} : new Object[]{orgId, employeeId});
         return out;
     }
@@ -793,12 +794,17 @@ public class HrService {
             throw new IllegalArgumentException("BENEFIT".equals(housing) ? "Give the monthly value of the housing benefit in kind"
                     : "Give the monthly housing allowance");
         }
+        // Step 7: full or part time and the schedule, as on the opening the employee was hired from.
+        String basis = blank(p.timeBasis()) == null ? null : p.timeBasis().trim().toUpperCase(Locale.ROOT);
+        if (basis != null && !RecruitmentDtos.TIME_BASES.contains(basis)) throw new IllegalArgumentException("The time basis is FULL_TIME or PART_TIME");
+        String schedule = blank(p.schedule()) == null ? null : p.schedule().trim().toUpperCase(Locale.ROOT);
+        if (schedule != null && !RecruitmentDtos.SCHEDULES.contains(schedule)) throw new IllegalArgumentException("The schedule is DAY, SHIFT or NIGHT");
         jdbc.update("""
                 UPDATE employee SET address = ?, rib = ?, bank_name = ?, weekly_hours = ?, insurance_provider = ?, insurance_number = ?,
-                    grade_id = ?, org_unit_id = ?, work_mode = ?, remote_days = ?, housing = ?, housing_amount = ?
+                    grade_id = ?, org_unit_id = ?, work_mode = ?, remote_days = ?, housing = ?, housing_amount = ?, time_basis = ?, work_schedule = ?
                 WHERE organization_id = ? AND id = ?
                 """, blank(p.address()), rib, blank(p.bankName()), hours, blank(p.insuranceProvider()), blank(p.insuranceNumber()),
-                p.gradeId(), p.orgUnitId(), mode, remote, housing, amount, orgId, employeeId);
+                p.gradeId(), p.orgUnitId(), mode, remote, housing, amount, basis, schedule, orgId, employeeId);
         if (p.orgUnitId() != null) syncCostCenters(orgId);
     }
 
