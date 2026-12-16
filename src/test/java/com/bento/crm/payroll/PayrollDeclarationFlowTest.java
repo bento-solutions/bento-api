@@ -195,6 +195,8 @@ class PayrollDeclarationFlowTest extends IntegrationTestBase {
         json(put("/payroll-declarations/cnss/2026-12/status"), admin, "{\"status\": \"FILED\", \"filedOn\": \"2099-01-01\"}", 400);
         st = json(put("/payroll-declarations/cnss/2026-12/status"), admin, "{\"status\": \"PAID\", \"paidOn\": \"2026-12-16\", \"paymentReference\": \"DAMANCOM-42\"}", 200);
         assertThat(st.get("status").asText()).isEqualTo("PAID");
+        // Filed and paid: the month can no longer be reopened.
+        assertThat(json(post("/payroll-calcs/" + run + "/reopen"), admin, null, 409).get("detail").asText()).contains("CNSS_BDS");
 
         // IR: the month's summary and its PDF; the payment needs its method and is kept for the DTS.
         JsonNode ir = json(get("/payroll-declarations/ir/2026-12"), admin, null, 200);
@@ -251,6 +253,9 @@ class PayrollDeclarationFlowTest extends IntegrationTestBase {
         st = json(put("/payroll-declarations/cnss/2026-12/status"), admin, "{\"status\": \"TO_PREPARE\"}", 200);
         assertThat(absent(st, "paidOn")).isTrue();
         json(put("/payroll-declarations/cnss/lines/" + o.get("id").asText()), admin, "{\"days\": 0, \"situation\": \"SO\"}", 200);
+        // The CNSS is back to prepare, but the year's DTS is still filed.
+        assertThat(json(post("/payroll-calcs/" + run + "/reopen"), admin, null, 409).get("detail").asText())
+                .contains("DTS_ANNUAL").doesNotContain("CNSS_BDS");
         assertThat(khadija).isNotBlank();
     }
 }

@@ -146,6 +146,13 @@ class PayrollCoreFlowTest extends IntegrationTestBase {
                 + "{\"lowerBound\": 5, \"rate\": 0.1}], \"effectiveFrom\": \"2026-12-01\", \"reason\": \"Convention\"}", 200);
         assertThat(scales.get("scales").toString()).contains("ORGANIZATION");
         assertThat(json(get("/payroll-settings/audit"), admin, null, 200).get(0).get("kind").asText()).isEqualTo("SCALE");
+        // Overtime: the engine finds each increase by its lower bound, so the three rows 25/50/100 are required.
+        json(put("/payroll-settings/scales/OVERTIME"), admin, "{\"rows\": [{\"lowerBound\": 0.25, \"rate\": 0.25}, "
+                + "{\"lowerBound\": 0.5, \"rate\": 0.5}, {\"lowerBound\": 1, \"rate\": 1}], \"effectiveFrom\": \"2026-12-01\"}", 400);
+        json(put("/payroll-settings/scales/OVERTIME"), admin, "{\"rows\": [{\"lowerBound\": 25, \"rate\": 0.25}, "
+                + "{\"lowerBound\": 50, \"rate\": 0.5}], \"effectiveFrom\": \"2026-12-01\"}", 400);
+        json(put("/payroll-settings/scales/OVERTIME"), admin, "{\"rows\": [{\"lowerBound\": 25, \"rate\": 0.25}, "
+                + "{\"lowerBound\": 50, \"rate\": 0.5}, {\"lowerBound\": 100, \"rate\": 1}], \"effectiveFrom\": \"2026-12-01\"}", 200);
     }
 
     @Test
@@ -284,7 +291,8 @@ class PayrollCoreFlowTest extends IntegrationTestBase {
         json(delete("/payroll-elements/" + unused), token, null, 204);
 
         // The full payslip: the groups, both shares, the CIMR number.
-        var res = mockMvc.perform(get("/payroll-calcs/" + id + "/payslips/" + ks.get("id").asText() + "/pdf")
+        // Validation recalculates the month, so its payslips are read again (same figures, new rows).
+        var res = mockMvc.perform(get("/payroll-calcs/" + id + "/payslips/" + slipOf(run, "Karim Alaoui").get("id").asText() + "/pdf")
                 .header("Authorization", "Bearer " + token)).andReturn().getResponse();
         byte[] pdf = res.getContentAsByteArray();
         String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(new com.lowagie.text.pdf.PdfReader(pdf)).getTextFromPage(1);

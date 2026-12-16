@@ -236,7 +236,8 @@ public final class PayrollEngine {
                 if (q.signum() <= 0) continue;
                 BigDecimal key = new BigDecimal(kind.substring("OVERTIME_".length()));
                 BigDecimal maj = majorations.stream().filter(s -> s.lower() != null && s.lower().compareTo(key) == 0)
-                        .map(PayrollParameters.Step::rate).findFirst().orElse(BigDecimal.ZERO);
+                        .map(PayrollParameters.Step::rate).findFirst().orElseThrow(() -> new IllegalArgumentException(
+                                "The overtime scale has no +" + key.toPlainString() + " % row (Payroll settings)"));
                 BigDecimal factor = BigDecimal.ONE.add(maj);
                 BigDecimal amount = money(hourly.multiply(factor).multiply(q));
                 overtime = overtime.add(amount);

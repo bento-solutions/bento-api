@@ -9,6 +9,7 @@ import com.bento.crm.file.repository.StoredFileRepository;
 import com.bento.crm.file.service.FileStorageService;
 import com.bento.crm.payroll.RecruitmentDtos.*;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -17,6 +18,8 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -34,6 +37,7 @@ import java.util.*;
  * the account linked to their employee record, sees only the openings they follow: their candidates, CVs and notes, and
  * may add notes and move candidates between stages. Creating openings and candidates, and Hire, stay with HR.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RecruitmentService {
@@ -598,7 +602,7 @@ public class RecruitmentService {
         Map<String, Object> c = jdbc.queryForMap("SELECT stage, cv_file_id FROM hr_candidate WHERE id = ?", id);
         if ("HIRED".equals(c.get("stage"))) throw new IllegalStateException("A hired candidate stays: the employee record points at it");
         jdbc.update("UPDATE hr_candidate SET deleted_at = now(), cv_file_id = NULL, email = NULL, phone = NULL WHERE id = ?", id);
-        if (c.get("cv_file_id") != null) files.delete((UUID) c.get("cv_file_id"));
+        if (c.get("cv_file_id") != null) deleteFilesAfterCommit(List.of((UUID) c.get("cv_file_id")));
     }
 
     // ── Retention (step 7): personal data of candidates not hired is purged after the organization's period ──
@@ -660,6 +664,7 @@ public class RecruitmentService {
         if (months == null) throw new IllegalStateException("Set the retention period first (Payroll → Settings, CANDIDATE_RETENTION_MONTHS)");
         List<RetentionCandidate> due = due(orgId, months);
         int removed = 0;
+        List<UUID> cvs = new ArrayList<>();
         for (RetentionCandidate c : due) {
             UUID cv = jdbc.queryForObject("SELECT cv_file_id FROM hr_candidate WHERE id = ?", UUID.class, c.id());
             jdbc.update("""
@@ -671,11 +676,37 @@ public class RecruitmentService {
             jdbc.update("DELETE FROM hr_candidate_event WHERE candidate_id = ? AND kind = 'NOTE'", c.id());
             jdbc.update("UPDATE hr_candidate_event SET note = NULL WHERE candidate_id = ?", c.id());
             if (cv != null) {
-                files.delete(cv);
+                cvs.add(cv);
                 removed++;
             }
         }
+        deleteFilesAfterCommit(cvs);
         return new PurgeResult(due.size(), removed, retention());
+    }
+
+    /**
+     * The stored files go once the rows no longer point at them: deleted before the commit, a later failure would roll the
+     * rows back onto files already gone. A file that cannot be deleted afterwards is only logged (the row is already clean).
+     */
+    private void deleteFilesAfterCommit(List<UUID> ids) {
+        if (ids.isEmpty()) return;
+        Runnable run = () -> ids.forEach(f -> {
+            try {
+                files.delete(f);
+            } catch (RuntimeException e) {
+                log.warn("Candidate file {} could not be deleted: {}", f, e.getMessage());
+            }
+        });
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            run.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                run.run();
+            }
+        });
     }
 
     // ── Hire ──

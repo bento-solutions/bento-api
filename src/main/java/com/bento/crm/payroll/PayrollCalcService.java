@@ -185,12 +185,22 @@ public class PayrollCalcService {
         return load(orgId, found.get(0), false);
     }
 
-    /** Locks the month and posts its payroll entry: one line per element and cost center, from the breakdown. */
-    @Transactional
+    /**
+     * Locks the month and posts its payroll entry: one line per element and cost center, from the breakdown.
+     * The month is recalculated first: time confirmed, leave approved or a salary changed since the last calculation would
+     * otherwise be left out. When the figures change, the new draft is kept and validation is refused so HR reviews them.
+     */
+    @Transactional(noRollbackFor = DraftChangedException.class)
     public PayrollDtos.CalcRun validate(UUID id) {
         UUID orgId = org();
         Row run = draft(orgId, id);
         time.requireConfirmed(orgId, YearMonth.parse(run.period()));
+        String before = fingerprint(orgId, id);
+        compute(orgId, id, YearMonth.parse(run.period()));
+        if (!before.equals(fingerprint(orgId, id))) {
+            throw new DraftChangedException("The payslips changed since the last calculation (time, leave, salaries or settings): "
+                    + "review the recalculated month, then validate again");
+        }
         PayrollDtos.CalcRun c = load(orgId, id, true);
         if (c.payslips().isEmpty()) throw new IllegalArgumentException("No payslip to validate: no employee was employed in " + run.period());
         PayrollDtos.Run posted = runs.postCalculated(new PayrollDtos.RunRequest(run.period(), YearMonth.parse(run.period()).atEndOfMonth(),
@@ -209,6 +219,16 @@ public class PayrollCalcService {
         UUID orgId = org();
         Row run = lock(orgId, id);
         if (!"VALIDATED".equals(run.status())) throw new IllegalArgumentException("Only a validated month can be reopened");
+        // The CNSS bordereau, the IR payment and the annual DTS were made from these payslips: changing them now would leave
+        // the filed declarations wrong.
+        List<String> filed = jdbc.queryForList("""
+                SELECT kind FROM payroll_declaration WHERE organization_id = ? AND status IN ('FILED', 'PAID')
+                    AND (period = ? OR (kind = 'DTS_ANNUAL' AND period = ?)) ORDER BY kind
+                """, String.class, orgId, run.period(), run.period().substring(0, 4));
+        if (!filed.isEmpty()) {
+            throw new IllegalStateException("This month's declarations are already filed or paid (" + String.join(", ", filed)
+                    + "): it cannot be reopened. Record the correction in a later month");
+        }
         jdbc.update("""
                 UPDATE payroll_calc_run SET status = 'DRAFT', payroll_run_id = NULL, validated_at = NULL, validated_by = NULL,
                     updated_at = now(), version = version + 1 WHERE id = ?
@@ -222,6 +242,20 @@ public class PayrollCalcService {
         UUID orgId = org();
         draft(orgId, id);
         jdbc.update("UPDATE payroll_calc_run SET deleted_at = now() WHERE id = ?", id);
+    }
+
+    /** Validation found different figures after recalculating: the new draft is kept (no rollback), the 409 asks for a review. */
+    static class DraftChangedException extends IllegalStateException {
+        DraftChangedException(String message) { super(message); }
+    }
+
+    /** What each payslip of the run pays and costs, to tell whether a recalculation changed anything. */
+    private String fingerprint(UUID orgId, UUID runId) {
+        return jdbc.queryForObject("""
+                SELECT coalesce(string_agg(employee_id::text || ':' || gross || ':' || net_pay || ':' || ir || ':' || employer_total
+                    || ':' || coalesce(days_worked::text, ''), ',' ORDER BY employee_id), '')
+                FROM payslip WHERE organization_id = ? AND calc_run_id = ?
+                """, String.class, orgId, runId);
     }
 
     // ── Calculation ──

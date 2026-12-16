@@ -174,6 +174,14 @@ public class PayrollParameterService {
                 }
                 previous = s.lowerBound();
             }
+            // The engine finds each overtime increase by its lower bound (Code du travail, art. 201: +25/+50/+100 %); a
+            // missing or differently written row would pay those hours with no increase.
+            List<BigDecimal> keys = List.of(new BigDecimal("25"), new BigDecimal("50"), new BigDecimal("100"));
+            if (PayrollParameters.OVERTIME_SCALE.equals(scale) && (rows.size() != keys.size()
+                    || java.util.stream.IntStream.range(0, keys.size()).anyMatch(i -> rows.get(i).lowerBound().compareTo(keys.get(i)) != 0))) {
+                throw new IllegalArgumentException("The overtime scale has exactly three rows, with lower bounds 25, 50 and 100 "
+                        + "(the +25 %, +50 % and +100 % cases)");
+            }
         }
         List<PayrollDtos.StepDto> old = at(orgId, r.effectiveFrom()).scales().getOrDefault(scale, List.of()).stream()
                 .map(s -> new PayrollDtos.StepDto(s.lower(), s.upper(), s.rate())).toList();

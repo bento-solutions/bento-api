@@ -193,8 +193,12 @@ class HrTimeFlowTest extends IntegrationTestBase {
         json(put("/self/timesheets/2026-12-14"), karim, week(day("2026-12-16", "8", "4", "0", "0", "Salon")), 400);
         json(post("/timesheets/" + week1 + "/send-back"), salma, "{\"note\": \"Trop tard\"}", 400);
 
+        // The draft was calculated before the time was confirmed: validating recalculates it, keeps the new figures and
+        // asks for a review instead of posting payslips without the overtime.
+        assertThat(json(post("/payroll-calcs/" + run + "/validate"), admin, null, 409).get("detail").asText())
+                .contains("changed since the last calculation");
+        assertThat(json(get("/payroll-calcs/" + run), admin, null, 200).get("status").asText()).isEqualTo("DRAFT");
         // The payroll takes the validated overtime of December only.
-        json(post("/payroll-calcs/" + run + "/recalculate"), admin, null, 200);
         JsonNode calc = json(get("/payroll-calcs/" + run), admin, null, 200);
         JsonNode slip = null;
         for (JsonNode p : calc.get("payslips")) if (p.get("employeeName").asText().equals("Karim Alaoui")) slip = p;

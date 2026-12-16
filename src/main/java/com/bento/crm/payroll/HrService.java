@@ -883,11 +883,20 @@ public class HrService {
     }
 
     private String code(UUID grade) {
-        return grade == null ? "—" : jdbc.queryForObject("SELECT code FROM hr_grade WHERE id = ?", String.class, grade);
+        String code = gradeColumn(grade, "code");
+        return code == null ? "—" : code;
     }
 
     private String name(UUID grade) {
-        return grade == null ? null : jdbc.queryForObject("SELECT name FROM hr_grade WHERE id = ?", String.class, grade);
+        return gradeColumn(grade, "name");
+    }
+
+    /** Only the organization's own grades: another organization's id reads as no grade. */
+    private String gradeColumn(UUID grade, String column) {
+        if (grade == null) return null;
+        List<String> found = jdbc.queryForList("SELECT " + column + " FROM hr_grade WHERE organization_id = ? AND id = ?",
+                String.class, TenantContext.getCurrentOrganizationId(), grade);
+        return found.isEmpty() ? null : found.get(0);
     }
 
     static String money(BigDecimal v) {

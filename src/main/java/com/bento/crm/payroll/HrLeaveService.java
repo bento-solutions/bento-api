@@ -264,7 +264,7 @@ public class HrLeaveService {
 
     // ── Leave types ──
 
-    /** Adds the system types the organization does not have yet. */
+    /** Adds the system types the organization does not have yet (two first loads at once: the second adds nothing). */
     void ensureTypes(UUID orgId) {
         Set<String> have = new HashSet<>(jdbc.queryForList(
                 "SELECT upper(code) FROM hr_leave_type WHERE organization_id = ? AND deleted_at IS NULL", String.class, orgId));
@@ -275,6 +275,7 @@ public class HrLeaveService {
             jdbc.update("""
                     INSERT INTO hr_leave_type (organization_id, code, name, kind, paid_by, uses_balance, max_days, source_ref, system, position)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, true, ?)
+                    ON CONFLICT DO NOTHING
                     """, orgId, t.code(), t.name(), t.kind(), t.paidBy(), t.usesBalance(), t.maxDays(), SYSTEM_SOURCES.get(t.code()), position);
         }
     }
