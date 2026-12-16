@@ -56,6 +56,11 @@ public class UserResponseDto {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private Boolean teamManager;
 
+    /** Login and /auth/me only: this user's employee record follows an opening as hiring manager (they see Recruitment). */
+    @JsonProperty("hiring_manager")
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Boolean hiringManager;
+
     @JsonProperty("job_role")
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private String jobRole;

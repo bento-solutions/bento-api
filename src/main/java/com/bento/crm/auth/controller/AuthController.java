@@ -34,6 +34,7 @@ public class AuthController {
     private final JwtProperties jwtProperties;
     private final com.bento.crm.access.AccessService accessService;
     private final org.springframework.beans.factory.ObjectProvider<com.bento.crm.payroll.HrTimeService> hrTime;
+    private final org.springframework.beans.factory.ObjectProvider<com.bento.crm.payroll.RecruitmentService> recruitment;
 
     @PostMapping("/login")
     @Operation(summary = "Login with email and password", description = "Authenticate and receive JWT tokens")
@@ -151,6 +152,7 @@ public class AuthController {
                 .map(org.springframework.security.core.GrantedAuthority::getAuthority).sorted().toList());
         me.setJobRole(accessService.jobRoleCode(me.getOrganizationId(), userId));
         me.setTeamManager(hrTime.getObject().managesTeam(me.getOrganizationId(), userId));
+        me.setHiringManager(recruitment.getObject().followsOpenings(me.getOrganizationId(), userId));
         return ResponseEntity.ok(me);
     }
 }
