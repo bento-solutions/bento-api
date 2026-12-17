@@ -62,7 +62,14 @@ public final class PayrollDtos {
     public static final Set<String> MARITAL_STATUSES = Set.of("SINGLE", "MARRIED", "DIVORCED", "WIDOWED");
 
     /** A recurring monthly allowance of an employee (V61). In a request, allowances replace the list; null keeps it. */
-    public record AllowanceDto(UUID id, @Size(max = 120) String label, BigDecimal amount, boolean taxable, boolean cnssSubject) {}
+    /** inSeniorityBase / inOvertimeBase (art. 353 / art. 202): null takes the default, which follows taxable. */
+    public record AllowanceDto(UUID id, @Size(max = 120) String label, BigDecimal amount, boolean taxable, boolean cnssSubject,
+                               Boolean inSeniorityBase, Boolean inOvertimeBase) {
+
+        public AllowanceDto(UUID id, String label, BigDecimal amount, boolean taxable, boolean cnssSubject) {
+            this(id, label, amount, taxable, cnssSubject, null, null);
+        }
+    }
 
     public record Allocation(UUID costCenterId, BigDecimal percent) {}
 
@@ -163,7 +170,9 @@ public final class PayrollDtos {
                               BigDecimal cimrEmployee, BigDecimal cimrEmployer, BigDecimal irDeductions,
                               // HR step 3 (null on months calculated before): days present, paid leave taken and left, sick days.
                               Integer daysPresent, BigDecimal paidLeaveDays, BigDecimal paidLeaveBalance, Integer sickDaysEmployer,
-                              Integer sickDaysCnss, Integer sickDaysUnpaid, BigDecimal otherAbsenceDays) {}
+                              Integer sickDaysCnss, Integer sickDaysUnpaid, BigDecimal otherAbsenceDays,
+                              // Audit (V72): the seniority base of the month (art. 353) and the leave days paid to a leaver.
+                              BigDecimal seniorityBase, BigDecimal leavePayoutDays) {}
 
     /**
      * A month calculated in Bento. grossSalaries: taxable gross plus non-taxable allowances (6171); the totals are

@@ -546,6 +546,18 @@ public class HrLeaveService {
         return out;
     }
 
+    /** The paid leave days each employee is owed on a date (approved leave after it not taken yet), for the cut-off. */
+    Map<UUID, BigDecimal> owedAt(UUID orgId, LocalDate on) {
+        Ctx ctx = new Ctx(orgId);
+        Map<UUID, BigDecimal> out = new LinkedHashMap<>();
+        for (Emp e : ctx.emps.values()) {
+            if (e.hire() == null || e.hire().isAfter(on) || (e.exit() != null && e.exit().isBefore(on))) continue;
+            Balance b = balance(ctx, e, on, null);
+            out.put(e.id(), b.balance().add(b.planned()));
+        }
+        return out;
+    }
+
     public BalanceDetail balanceDetail(UUID employeeId, LocalDate asOf) {
         UUID orgId = org();
         Ctx ctx = new Ctx(orgId);
@@ -932,16 +944,45 @@ public class HrLeaveService {
             away.addAll(leaveDays.keySet());
             int present = ctx.count(from, to, away);
             BigDecimal balance = null;
+            BigDecimal payout = null;
             Emp emp = ctx.emps.get(e.id());
             if (emp != null && emp.hire() != null) {
                 Balance b = balance(ctx, emp, to, null);
                 balance = b.balance().add(b.planned());
+                if (e.exitDate() != null && !e.exitDate().isBefore(first) && !e.exitDate().isAfter(last)) {
+                    payout = payoutDays(ctx, emp, e.exitDate(), b);
+                }
             }
             out.put(e.id(), new PayrollMonth(items, present, BigDecimal.valueOf(paidLeave), balance,
                     ctx.waitingPaid ? waitingCount : 0, cnssCount,
-                    ctx.waitingPaid ? 0 : waitingCount, BigDecimal.valueOf(other)));
+                    ctx.waitingPaid ? 0 : waitingCount, BigDecimal.valueOf(other), payout));
         }
         return out;
+    }
+
+    /**
+     * The paid leave owed to an employee who leaves on {@code exit} (Code du travail, art. 251-252): the balance on that
+     * day (leave approved after it is not taken), plus what the started month earns (art. 251: a started month counts as
+     * a full one), at most what was earned in the year of leaving and the two before it (art. 251). Nothing under one
+     * month of service (art. 252). A proposal: HR reviews it, since balances may miss leave taken before Bento.
+     */
+    BigDecimal payoutDays(Ctx ctx, Emp e, LocalDate exit, Balance b) {
+        if (exit.isBefore(e.hire().plusMonths(1).minusDays(1))) return BigDecimal.ZERO.setScale(2);
+        PayrollParameters p = ctx.params();
+        BigDecimal perMonth = p.optional(PayrollParameters.LEAVE_DAYS_PER_MONTH);
+        BigDecimal senDays = p.optional(PayrollParameters.LEAVE_SENIORITY_DAYS);
+        BigDecimal senYears = p.optional(PayrollParameters.LEAVE_SENIORITY_YEARS);
+        BigDecimal max = p.optional(PayrollParameters.LEAVE_ANNUAL_MAX);
+        LocalDate from = b.accrualFrom();
+        LocalDate periodEnd = LeaveRules.startedPeriodEnd(from, exit);
+        BigDecimal started = LeaveRules.accrued(from, periodEnd, e.seniorityStart(), perMonth, senDays, senYears.intValue(), max)
+                .subtract(b.accrued());
+        BigDecimal owed = b.balance().add(b.planned()).add(started);
+        LocalDate window = LocalDate.of(exit.getYear() - 2, 1, 1);
+        BigDecimal cap = LeaveRules.accrued(from.isAfter(window) ? from : window, periodEnd, e.seniorityStart(), perMonth, senDays,
+                senYears.intValue(), max);
+        if (!from.isBefore(window)) cap = cap.add(b.opening()); // an opening balance dated in the window counts in full
+        return owed.min(cap).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
     }
 
     // ── Helpers ──

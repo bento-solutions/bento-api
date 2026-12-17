@@ -43,20 +43,37 @@ public final class PayrollEngine {
     public static final String G_DEDUCT_FROM_NET = "DEDUCT_FROM_NET";
     /** Line codes the engine uses itself: an element's code may not be one of them. */
     public static final Set<String> RESERVED_CODES = Set.of("BASE", "UNPAID_LEAVE", "SICK_WAITING", "SICK_CNSS", "CNSS_LEAVE", "SENIORITY", "OVERTIME_25", "OVERTIME_50",
-            "OVERTIME_100", "ALLOWANCE_TAXABLE", "ALLOWANCE_NON_TAXABLE", "BONUS_TAXABLE", "BONUS_NON_TAXABLE", "GROSS", "GROSS_CNSS",
+            "OVERTIME_100", "LEAVE_PAYOUT", "ALLOWANCE_TAXABLE", "ALLOWANCE_NON_TAXABLE", "BONUS_TAXABLE", "BONUS_NON_TAXABLE", "GROSS", "GROSS_CNSS",
             "CNSS_EMPLOYEE", "AMO_EMPLOYEE", "CIMR_EMPLOYEE", "PRO_EXPENSES", "NET_TAXABLE_BEFORE", "IR_HOME_LOAN", "IR_PENSION",
             "NET_TAXABLE", "IR_BEFORE_FAMILY", "FAMILY_DEDUCTION", "IR", "ADVANCE", "NET_PAY", "CNSS_EMPLOYER", "AMO_EMPLOYER",
             "AMO_SOLIDARITY", "CIMR_EMPLOYER", "FAMILY_ALLOWANCE", "TRAINING_TAX", "EMPLOYER_TOTAL");
 
     public static final Set<String> ITEM_KINDS = Set.of("BONUS_TAXABLE", "BONUS_NON_TAXABLE", "OVERTIME_25", "OVERTIME_50",
-            "OVERTIME_100", "UNPAID_LEAVE_DAYS", "ADVANCE");
+            "OVERTIME_100", "UNPAID_LEAVE_DAYS", "ADVANCE", "LEAVE_PAYOUT_DAYS");
+    /** Days of paid leave owed to a leaver (art. 251-252): entered by HR, or proposed from the balance by the calculation. */
+    public static final String LEAVE_PAYOUT_DAYS = "LEAVE_PAYOUT_DAYS";
+    /**
+     * Set by the calculation, never typed: the average seniority base of the three previous months (art. 354), for an
+     * employee paid partly by commission or piece rate.
+     */
+    public static final String SENIORITY_AVERAGE = "SENIORITY_AVERAGE";
     /** Contracts that may be exempt (insertion contract, internship): calculated like the others, with a warning. */
     private static final Set<String> MAYBE_EXEMPT = Set.of("ANAPEC", "INTERN");
     private static final BigDecimal ZERO = BigDecimal.ZERO.setScale(2);
     private static final BigDecimal TWELVE = new BigDecimal("12");
 
-    /** A recurring monthly allowance. */
-    public record Allowance(String label, BigDecimal amount, boolean taxable, boolean cnssSubject) {}
+    /**
+     * A recurring monthly allowance. inSeniorityBase: counts in the seniority bonus base (Code du travail, art. 353);
+     * inOvertimeBase: counts in the hourly rate of overtime (art. 202) and in the leave pay (art. 250).
+     */
+    public record Allowance(String label, BigDecimal amount, boolean taxable, boolean cnssSubject, boolean inSeniorityBase,
+                            boolean inOvertimeBase) {
+
+        /** Before the audit flags: a taxable allowance is salary accessory (both bases), a non-taxable one a refund (neither). */
+        public Allowance(String label, BigDecimal amount, boolean taxable, boolean cnssSubject) {
+            this(label, amount, taxable, cnssSubject, taxable, taxable);
+        }
+    }
 
     /** A one-off input of the month: quantity for overtime hours and unpaid leave days, amount for the others. */
     public record Item(String kind, String label, BigDecimal quantity, BigDecimal amount) {}
@@ -69,7 +86,16 @@ public final class PayrollEngine {
      */
     public record Element(String code, String label, String group, boolean cnssSubject, boolean irSubject, BigDecimal cap,
                           String capParameter, BigDecimal base, BigDecimal rate, BigDecimal quantity, BigDecimal amount,
-                          boolean prorate) {}
+                          boolean prorate, boolean inSeniorityBase, boolean inOvertimeBase, boolean variablePay,
+                          boolean loanRepayment) {
+
+        /** Before the audit flags: a taxable part of gross counts in both bases, anything else in neither (V72's defaults). */
+        public Element(String code, String label, String group, boolean cnssSubject, boolean irSubject, BigDecimal cap,
+                       String capParameter, BigDecimal base, BigDecimal rate, BigDecimal quantity, BigDecimal amount, boolean prorate) {
+            this(code, label, group, cnssSubject, irSubject, cap, capParameter, base, rate, quantity, amount, prorate,
+                    G_GROSS.equals(group) && irSubject, G_GROSS.equals(group) && irSubject, false, false);
+        }
+    }
 
     /** The employee as the calculation needs them; baseSalary is the full monthly base. */
     public record EmployeeInput(UUID id, String name, String cin, String cnssNumber, String jobTitle, String maritalStatus,
@@ -114,7 +140,7 @@ public final class PayrollEngine {
                          BigDecimal ir, BigDecimal nonTaxable, BigDecimal advances, BigDecimal netPay, BigDecimal cnssEmployer,
                          BigDecimal amoEmployer, BigDecimal familyAllowance, BigDecimal trainingTax, BigDecimal employerTotal,
                          BigDecimal cimrEmployee, BigDecimal cimrEmployer, BigDecimal irDeductions,
-                         List<Line> lines, List<String> warnings) {
+                         List<Line> lines, List<String> warnings, BigDecimal seniorityBase, BigDecimal leavePayoutDays) {
 
         /** What the employer books as salary (6171): taxable gross plus the non-taxable allowances. */
         public BigDecimal totalPay() {
@@ -152,6 +178,17 @@ public final class PayrollEngine {
                        BigDecimal amount, String param, String group) {
             out.add(new Line(out.size() + 1, code, label, section, base, rate, qty, amount, param, group));
             return amount;
+        }
+
+        /** Adds a line at an earlier place (the seniority bonus, calculated last, shown after the base); renumbers. */
+        void insert(int index, String code, String label, String section, BigDecimal base, BigDecimal rate, BigDecimal qty,
+                    BigDecimal amount, String param) {
+            out.add(index, new Line(0, code, label, section, base, rate, qty, amount, param, groupOf(code, section)));
+            for (int i = 0; i < out.size(); i++) {
+                Line x = out.get(i);
+                out.set(i, new Line(i + 1, x.code(), x.label(), x.section(), x.base(), x.rate(), x.quantity(), x.amount(),
+                        x.parameterCode(), x.group()));
+            }
         }
 
         static String groupOf(String code, String section) {
@@ -211,26 +248,35 @@ public final class PayrollEngine {
         }
         BigDecimal baseEarned = prorated.subtract(leave);
 
-        // 2. Seniority bonus on the base earned, by completed years at the month's last day.
+        // 2. Seniority rate, by completed years at the month's last day. The bonus itself comes after overtime and the
+        // elements, since its base includes them (art. 353); its line goes here, after the base.
         LocalDate since = e.seniorityDate() != null ? e.seniorityDate() : e.hireDate();
         int years = since.isAfter(last) ? 0 : (int) ChronoUnit.YEARS.between(since, last);
         BigDecimal seniorityRate = BigDecimal.ZERO;
         for (PayrollParameters.Step s : p.scale(PayrollParameters.SENIORITY_SCALE)) {
             if (BigDecimal.valueOf(years).compareTo(s.lower()) >= 0) seniorityRate = s.rate();
         }
-        BigDecimal seniority = money(baseEarned.multiply(seniorityRate));
-        if (seniority.signum() != 0) {
-            l.add("SENIORITY", "Prime d'ancienneté (" + years + " ans)", GAIN, baseEarned, seniorityRate,
-                    BigDecimal.valueOf(years), seniority, PayrollParameters.SENIORITY_SCALE);
-        }
+        int seniorityAt = l.out.size();
+        List<Allowance> allowances = e.allowances() == null ? List.of() : e.allowances();
 
-        // 3. Overtime: hours × hourly rate (full base ÷ legal hours) × (1 + majoration).
+        // 3. Overtime (art. 201-202): hours × hourly rate × (1 + increase). The hourly rate is the full monthly salary and
+        // its accessories (the allowances and elements that count in the overtime base) ÷ the legal hours. Convention:
+        // the seniority bonus is not in it (art. 353 puts overtime in the seniority base, so the reverse would be circular).
         BigDecimal overtime = ZERO;
         boolean anyOvertime = items.stream().anyMatch(i -> i.kind().startsWith("OVERTIME_"));
         if (anyOvertime) {
             BigDecimal hours = p.get(PayrollParameters.LEGAL_HOURS_MONTH);
             List<PayrollParameters.Step> majorations = p.scale(PayrollParameters.OVERTIME_SCALE);
-            BigDecimal hourly = hours.signum() > 0 ? money(base.divide(hours, 10, RoundingMode.HALF_UP)) : ZERO;
+            BigDecimal monthly = base;
+            for (Allowance a : allowances) {
+                if (a.inOvertimeBase() && a.amount() != null && a.amount().signum() > 0) monthly = monthly.add(money(a.amount()));
+            }
+            for (Element el : elements) {
+                if (el.inOvertimeBase() && !G_DEDUCT_FROM_NET.equals(el.group()) && el.amount() != null && el.amount().signum() > 0) {
+                    monthly = monthly.add(money(el.amount()));
+                }
+            }
+            BigDecimal hourly = hours.signum() > 0 ? money(monthly.divide(hours, 10, RoundingMode.HALF_UP)) : ZERO;
             for (String kind : List.of("OVERTIME_25", "OVERTIME_50", "OVERTIME_100")) {
                 BigDecimal q = sumQuantity(items, kind);
                 if (q.signum() <= 0) continue;
@@ -250,12 +296,18 @@ public final class PayrollEngine {
         BigDecimal taxableExtra = ZERO;
         BigDecimal nonTaxable = ZERO;
         BigDecimal cnssAdjust = ZERO; // taxable not subject to CNSS (−), non-taxable subject to CNSS (+)
-        for (Allowance a : e.allowances() == null ? List.<Allowance>of() : e.allowances()) {
+        BigDecimal seniorityExtra = ZERO; // what counts in the seniority base besides the base earned and overtime
+        BigDecimal leaveMonthly = base; // the salary and accessories of a full month (art. 250), for the leave paid to a leaver
+        BigDecimal seniorityMonthly = base; // the seniority base of a full month without overtime, for the same
+        for (Allowance a : allowances) {
             if (a.amount() == null || a.amount().signum() <= 0) continue;
             BigDecimal amount = fullMonth ? money(a.amount())
                     : money(a.amount().multiply(daysQ).divide(BigDecimal.valueOf(monthDays), 10, RoundingMode.HALF_UP));
             l.add(a.taxable() ? "ALLOWANCE_TAXABLE" : "ALLOWANCE_NON_TAXABLE",
                     a.label() + (a.taxable() ? "" : " (non imposable)"), GAIN, money(a.amount()), null, daysQ, amount, null);
+            if (a.inSeniorityBase()) seniorityExtra = seniorityExtra.add(amount);
+            if (a.inOvertimeBase()) leaveMonthly = leaveMonthly.add(money(a.amount()));
+            if (a.inSeniorityBase()) seniorityMonthly = seniorityMonthly.add(money(a.amount()));
             if (a.taxable()) {
                 taxableExtra = taxableExtra.add(amount);
                 if (!a.cnssSubject()) cnssAdjust = cnssAdjust.subtract(amount);
@@ -264,6 +316,8 @@ public final class PayrollEngine {
                 if (a.cnssSubject()) cnssAdjust = cnssAdjust.add(amount);
             }
         }
+        // One-off bonuses are gratifications or random rewards (art. 353, 3° and 4°): they count in neither base. A regular
+        // bonus that should count is a pay element with its flags set.
         for (Item i : items) {
             if (!i.kind().startsWith("BONUS_")) continue;
             BigDecimal amount = money(i.amount());
@@ -277,6 +331,7 @@ public final class PayrollEngine {
         // Pay elements: part of gross (subject as the element says) or added to net (exempt up to the cap, the excess
         // taxable and subject to CNSS). Deductions from net come after the IR.
         List<Element> fromNet = new ArrayList<>();
+        boolean variablePay = false;
         for (Element el : elements) {
             if (G_DEDUCT_FROM_NET.equals(el.group())) {
                 fromNet.add(el);
@@ -289,6 +344,10 @@ public final class PayrollEngine {
                     ? money(el.amount().multiply(daysQ).divide(BigDecimal.valueOf(monthDays), 10, RoundingMode.HALF_UP))
                     : money(el.amount());
             if (amount.signum() == 0) continue;
+            if (el.variablePay()) variablePay = true;
+            if (el.inSeniorityBase()) seniorityExtra = seniorityExtra.add(amount);
+            if (el.inOvertimeBase() && el.prorate()) leaveMonthly = leaveMonthly.add(money(el.amount()));
+            if (el.inSeniorityBase() && el.prorate()) seniorityMonthly = seniorityMonthly.add(money(el.amount()));
             if (G_GROSS.equals(el.group())) {
                 l.add(el.code(), el.label() + (el.irSubject() ? "" : " (non imposable)"), GAIN, el.base(), el.rate(), el.quantity(),
                         amount, null, el.irSubject() ? G_GROSS : G_ADD_TO_NET);
@@ -313,6 +372,40 @@ public final class PayrollEngine {
                     taxableExtra = taxableExtra.add(excess);
                 }
             }
+        }
+
+        // Leave paid to a leaver (art. 251-252): the days × the salary and accessories of a month (art. 249-250, with the
+        // seniority bonus) ÷ the working days of a month (art. 238). Taxable and subject to the CNSS like the salary.
+        BigDecimal payoutDays = sumQuantity(items, LEAVE_PAYOUT_DAYS);
+        if (payoutDays.signum() > 0) {
+            BigDecimal perMonth = p.get(PayrollParameters.LEAVE_PAY_DAYS_PER_MONTH);
+            BigDecimal monthly = money(leaveMonthly.add(seniorityMonthly.multiply(seniorityRate)));
+            BigDecimal leaveDaily = perMonth.signum() > 0 ? money(monthly.divide(perMonth, 10, RoundingMode.HALF_UP)) : ZERO;
+            BigDecimal amount = money(leaveDaily.multiply(payoutDays));
+            l.add("LEAVE_PAYOUT", "Indemnité compensatrice de congés payés", GAIN, leaveDaily, null, payoutDays, amount,
+                    PayrollParameters.LEAVE_PAY_DAYS_PER_MONTH);
+            taxableExtra = taxableExtra.add(amount);
+            warnings.add("LEAVE_PAYOUT");
+        }
+
+        // The seniority bonus (art. 353): salary, accessories and overtime, less what the elements leave out. Paid partly by
+        // commission or piece rate: the average of the three previous months instead (art. 354), when Bento has them.
+        BigDecimal seniorityBase = baseEarned.add(overtime).add(seniorityExtra);
+        BigDecimal average = items.stream().filter(i -> SENIORITY_AVERAGE.equals(i.kind()) && i.amount() != null)
+                .map(Item::amount).findFirst().orElse(null);
+        BigDecimal applied = seniorityBase;
+        if (variablePay && seniorityRate.signum() > 0) {
+            if (average != null) {
+                applied = money(average);
+                warnings.add("SENIORITY_AVERAGE");
+            } else {
+                warnings.add("SENIORITY_NO_HISTORY");
+            }
+        }
+        BigDecimal seniority = money(applied.multiply(seniorityRate));
+        if (seniority.signum() != 0) {
+            l.insert(seniorityAt, "SENIORITY", "Prime d'ancienneté (" + years + " ans)", GAIN, applied, seniorityRate,
+                    BigDecimal.valueOf(years), seniority, PayrollParameters.SENIORITY_SCALE);
         }
 
         // 5. Gross.
@@ -390,7 +483,17 @@ public final class PayrollEngine {
         }
         BigDecimal ir = l.add("IR", "Impôt sur le revenu", DEDUCTION, netTaxable, null, null, irBefore.subtract(family), null);
 
-        // 10. Net pay.
+        // 10. Net pay. Loans from the employer are repaid at most a tenth of the salary due (art. 386), taken as what is due
+        // before the deductions from net; salary advances are not loans.
+        BigDecimal due = gross.add(nonTaxable).subtract(cnss).subtract(amo).subtract(cimr).subtract(ir);
+        BigDecimal loans = fromNet.stream().filter(Element::loanRepayment).map(x -> money(x.amount())).reduce(ZERO, BigDecimal::add);
+        if (loans.signum() > 0) {
+            BigDecimal max = money(due.max(ZERO).multiply(p.get(PayrollParameters.LOAN_REPAYMENT_MAX_RATE)));
+            if (loans.compareTo(max) > 0) {
+                throw new IllegalArgumentException(e.name() + ": the loan repayment (" + loans.toPlainString() + ") is more than a tenth "
+                        + "of the salary due (" + max.toPlainString() + " at most, Code du travail art. 386): lower it this month");
+            }
+        }
         BigDecimal advances = ZERO;
         for (Item i : items) {
             if (!i.kind().equals("ADVANCE")) continue;
@@ -446,7 +549,7 @@ public final class PayrollEngine {
 
         return new Result(e, days, monthDays, years, seniorityRate, gross, grossCnss, cnss, amo, pro, netTaxable, irBefore, family,
                 ir, nonTaxable, advances, net, cnssEr, amoEr.add(sol), af, tfp, employer, cimr, cimrEr, irDeductions,
-                List.copyOf(l.out), List.copyOf(warnings));
+                List.copyOf(l.out), List.copyOf(warnings), money(seniorityBase), payoutDays.signum() > 0 ? payoutDays : null);
     }
 
     /** The yearly IR on a yearly net taxable income, bracket by bracket. */

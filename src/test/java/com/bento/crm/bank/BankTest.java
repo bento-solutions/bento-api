@@ -106,6 +106,11 @@ class BankTest extends IntegrationTestBase {
         assertThat(BankCategories.keyword("VERSEMENT ESPECES", new BigDecimal("500"))).isEqualTo("SALES");
         // "Versement" paid out is not a sale.
         assertThat(BankCategories.keyword("VERSEMENT ESPECES", new BigDecimal("-500"))).isNull();
+        // Payroll audit: the IR withheld on salaries is a tax ("ir" as a whole word), salaries stay salaries.
+        assertThat(BankCategories.keyword("TELEPAIEMENT IR SUR SALAIRES NOVEMBRE", new BigDecimal("-2700"))).isEqualTo("TAXES");
+        assertThat(BankCategories.keyword("VIREMENT SALAIRES NOVEMBRE", new BigDecimal("-5000"))).isEqualTo("SALARIES");
+        assertThat(BankCategories.keyword("VIR MASSE SALAIRES IRRIGATION", new BigDecimal("-5000"))).isEqualTo("SALARIES");
+        assertThat(BankCategories.keyword("PRLV CIMR NOVEMBRE", new BigDecimal("-1200"))).isEqualTo("SOCIAL_CHARGES");
     }
 
     @Test

@@ -63,7 +63,8 @@ public class EmployeeService {
                 rs -> {
                     out.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new PayrollDtos.AllowanceDto(
                             rs.getObject("id", UUID.class), rs.getString("label"), rs.getBigDecimal("amount"), rs.getBoolean("taxable"),
-                            rs.getBoolean("cnss_subject")));
+                            rs.getBoolean("cnss_subject"), flag(rs, "in_seniority_base", rs.getBoolean("taxable")),
+                            flag(rs, "in_overtime_base", rs.getBoolean("taxable"))));
                 }, employeeId == null ? new Object[]{orgId} : new Object[]{orgId, employeeId});
         return out;
     }
@@ -156,8 +157,10 @@ public class EmployeeService {
                     orgId, id);
             int pos = 0;
             for (PayrollDtos.AllowanceDto a : allowances) {
-                jdbc.update("INSERT INTO employee_allowance (organization_id, employee_id, label, amount, taxable, cnss_subject, position)"
-                        + " VALUES (?, ?, ?, ?, ?, ?, ?)", orgId, id, a.label(), a.amount(), a.taxable(), a.cnssSubject(), pos++);
+                jdbc.update("INSERT INTO employee_allowance (organization_id, employee_id, label, amount, taxable, cnss_subject, position,"
+                        + " in_seniority_base, in_overtime_base) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", orgId, id, a.label(), a.amount(),
+                        a.taxable(), a.cnssSubject(), pos++, a.inSeniorityBase() == null ? a.taxable() : a.inSeniorityBase(),
+                        a.inOvertimeBase() == null ? a.taxable() : a.inOvertimeBase());
             }
         }
         return get(id);
@@ -225,5 +228,11 @@ public class EmployeeService {
         Object[] out = java.util.Arrays.copyOf(a, a.length + 1);
         out[a.length] = v;
         return out;
+    }
+
+    /** A V72 flag of an allowance; a row from before it (null) follows taxable. */
+    private static boolean flag(java.sql.ResultSet rs, String column, boolean otherwise) throws java.sql.SQLException {
+        boolean v = rs.getBoolean(column);
+        return rs.wasNull() ? otherwise : v;
     }
 }

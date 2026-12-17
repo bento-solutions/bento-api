@@ -23,7 +23,7 @@ import java.util.UUID;
  * line per element and cost center on the expense side, one per element on the side of what is owed. The accounts
  * are Bento's defaults below, the element's own account, then the organization's mapping (payroll_account_mapping).
  * The defaults keep 4432 (net pay), 4441 (CNSS / AMO) and 4452 (IR), which bank lines clear as before; CIMR goes
- * to 4443, which bank lines do not clear automatically.
+ * to 4443, which bank lines clear too (LedgerAutoPostingService reads this mapping).
  */
 @Service
 @RequiredArgsConstructor
@@ -59,6 +59,7 @@ public class PayrollAccountService {
         PAY_LINES.put("OVERTIME_25", "Heures supplémentaires 25 %");
         PAY_LINES.put("OVERTIME_50", "Heures supplémentaires 50 %");
         PAY_LINES.put("OVERTIME_100", "Heures supplémentaires 100 %");
+        PAY_LINES.put("LEAVE_PAYOUT", "Indemnité compensatrice de congés payés");
         PAY_LINES.put("ALLOWANCE_TAXABLE", "Indemnités imposables");
         PAY_LINES.put("ALLOWANCE_NON_TAXABLE", "Indemnités non imposables");
         PAY_LINES.put("BONUS_TAXABLE", "Primes imposables");
@@ -266,6 +267,7 @@ public class PayrollAccountService {
 
     List<PostingLine> entryLines(UUID orgId, UUID runId, String period) {
         ensureAccount(orgId, "4443", "Caisses de retraite");
+        ensureAccount(orgId, "3431", "Avances et acomptes au personnel"); // loan repayments (PRET)
         record Key(String account, UUID costCenter, String code, boolean debit) {}
         Map<Key, BigDecimal> sums = new LinkedHashMap<>();
         Map<String, String> labels = new HashMap<>();

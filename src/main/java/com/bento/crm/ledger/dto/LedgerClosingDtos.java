@@ -76,8 +76,17 @@ public final class LedgerClosingDtos {
     public record CutoffItem(String key, String sourceType, UUID sourceId, UUID partnerId, String partnerName, String label,
                              BigDecimal base, String vatCode, BigDecimal vat, UUID accountId, String accountCode) {}
 
+    /**
+     * pay / soc: the payroll's accrued expenses (paid leave owed, a year-end bonus earned but not paid), credited to
+     * 4437 (charges du personnel à payer) and their employer charges to 4447 (charges sociales à payer).
+     */
     public record CutoffProposals(LocalDate date, List<CutoffItem> fnp, List<CutoffItem> fae, List<CutoffItem> cca,
-                                  List<CutoffItem> pca) {}
+                                  List<CutoffItem> pca, List<CutoffItem> pay, List<CutoffItem> soc) {
+
+        public CutoffProposals(LocalDate date, List<CutoffItem> fnp, List<CutoffItem> fae, List<CutoffItem> cca, List<CutoffItem> pca) {
+            this(date, fnp, fae, cca, pca, List.of(), List.of());
+        }
+    }
 
     /** {@code vat} is optional: by default base x the rate of {@code vatCode} (0 without a code). */
     public record CutoffLine(@NotBlank String type, @NotNull UUID accountId, UUID partnerId, @NotNull BigDecimal base,

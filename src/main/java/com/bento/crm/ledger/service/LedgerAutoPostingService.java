@@ -92,6 +92,9 @@ public class LedgerAutoPostingService {
     private static final Pattern TVA = Pattern.compile("\\btva\\b");
     /** The IR withheld on salaries (impôt sur le revenu), in a tax payment's label. */
     private static final Pattern IR = Pattern.compile("\\bir\\b|impots? sur le revenu|\\bigr\\b");
+    private static final Pattern CIMR = Pattern.compile("\\bcimr\\b");
+    private static final Pattern CNSS = Pattern.compile("\\bcnss\\b");
+    private static final Pattern AMO_ONLY = Pattern.compile("\\bamo\\b");
 
     /** What a document should have in the ledger. Lines carry signed amounts: debit positive. */
     record Draft(String journal, LocalDate date, String description, String label, List<PostingLine> lines) {}
@@ -829,13 +832,19 @@ public class LedgerAutoPostingService {
         if (category.equals("TAXES") && TVA.matcher(StatementText.norm(t.getDescription())).find()) {
             return postingSetup.accountByCode(orgId, "4456");
         }
-        // Once the payroll is recorded (its runs post 6171 and 6174), paying salaries and the CNSS clears what is owed.
+        // Once the payroll is recorded (its runs post 6171 and 6174), paying salaries, the CNSS, the CIMR and the IR withheld
+        // clears what the payroll entry credited: the organization's payroll accounts (Payroll settings), else the defaults.
         if ((category.equals("SALARIES") || category.equals("SOCIAL_CHARGES")) && payrollActive(orgId)) {
-            return postingSetup.accountByCode(orgId, category.equals("SALARIES") ? "4432" : "4441");
+            if (category.equals("SALARIES")) return payrollAccount(orgId, "NET_PAY", "4432", "Rémunérations dues au personnel");
+            String text = StatementText.norm(t.getDescription());
+            if (CIMR.matcher(text).find()) return payrollAccount(orgId, "CIMR", "4443", "Caisses de retraite");
+            if (AMO_ONLY.matcher(text).find() && !CNSS.matcher(text).find()) {
+                return payrollAccount(orgId, "AMO", "4441", "Caisse nationale de sécurité sociale");
+            }
+            return payrollAccount(orgId, "CNSS", "4441", "Caisse nationale de sécurité sociale");
         }
-        // ... and paying the IR withheld on salaries clears 4452.
         if (category.equals("TAXES") && IR.matcher(StatementText.norm(t.getDescription())).find() && payrollActive(orgId)) {
-            return postingSetup.accountByCode(orgId, "4452");
+            return payrollAccount(orgId, "IR", "4452", "Etat, impôts et taxes retenus à la source");
         }
         UUID account = s.bankCategories().get(category);
         // An employee's expense report paid back by transfer clears what is owed to them.
@@ -843,6 +852,25 @@ public class LedgerAutoPostingService {
         if (account == null) account = s.bankCategories().get("OTHER");
         if (account == null) account = postingSetup.accountByCode(orgId, "4497");
         return account;
+    }
+
+    /**
+     * The account the payroll entry credits for a pay line or contribution (payroll_account_mapping, V63), else its default.
+     * A default the chart lacks (4443 before the first CIMR) is created, as the payroll entry does.
+     */
+    private UUID payrollAccount(UUID orgId, String elementCode, String fallback, String name) {
+        List<String> own = jdbc.queryForList("""
+                SELECT credit_account FROM payroll_account_mapping
+                WHERE organization_id = ? AND element_code = ? AND credit_account IS NOT NULL
+                """, String.class, orgId, elementCode);
+        String code = own.isEmpty() || own.get(0).isBlank() ? fallback : own.get(0).trim();
+        jdbc.update("""
+                INSERT INTO ledger_account (organization_id, code, name, account_class, kind, is_system)
+                VALUES (?, ?, ?, ?, ?, TRUE)
+                ON CONFLICT (organization_id, code) WHERE deleted_at IS NULL DO NOTHING
+                """, orgId, code, code.equals(fallback) ? name : name + " (" + code + ")", (short) (code.charAt(0) - '0'),
+                com.bento.crm.ledger.model.LedgerAccount.kindOf(code).name());
+        return postingSetup.accountByCode(orgId, code);
     }
 
     /** Whether the organization records its payroll runs here (payroll_run, V54). */

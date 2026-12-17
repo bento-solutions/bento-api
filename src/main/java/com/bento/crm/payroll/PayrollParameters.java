@@ -37,6 +37,9 @@ public final class PayrollParameters {
     public static final String IR_HOME_LOAN_CAP_RATE = "IR_HOME_LOAN_CAP_RATE";
     public static final String IR_PENSION_CAP_RATE = "IR_PENSION_CAP_RATE";
     public static final String LEGAL_HOURS_MONTH = "LEGAL_HOURS_MONTH";
+    public static final String LEAVE_PAY_DAYS_PER_MONTH = "LEAVE_PAY_DAYS_PER_MONTH";
+    public static final String LOAN_REPAYMENT_MAX_RATE = "LOAN_REPAYMENT_MAX_RATE";
+    public static final String YEAR_END_BONUS_MONTHS = "YEAR_END_BONUS_MONTHS";
     // HR step 3: paid leave (Code du travail art. 231–232) and sick leave (dahir 1-72-184 art. 33–34, CT art. 271).
     public static final String LEAVE_DAYS_PER_MONTH = "LEAVE_DAYS_PER_MONTH";
     public static final String LEAVE_ELIGIBILITY_MONTHS = "LEAVE_ELIGIBILITY_MONTHS";

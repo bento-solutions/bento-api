@@ -85,6 +85,18 @@ public final class LeaveRules {
         return total.setScale(2, RoundingMode.HALF_UP);
     }
 
+    /**
+     * The end of the accrual month that contains {@code day} (months run from {@code from}): accruing to it counts a
+     * started month as a full one (art. 251).
+     */
+    public static LocalDate startedPeriodEnd(LocalDate from, LocalDate day) {
+        if (day.isBefore(from)) return day;
+        for (int k = 1; ; k++) {
+            LocalDate end = from.plusMonths(k).minusDays(1);
+            if (!end.isBefore(day)) return end;
+        }
+    }
+
     /** The year's right on a date: 12 × perMonth plus the seniority days, at most annualMax. */
     public static BigDecimal annualRight(LocalDate on, LocalDate seniorityStart, BigDecimal perMonth, BigDecimal seniorityDays,
                                          int seniorityYears, BigDecimal annualMax) {

@@ -30,7 +30,8 @@ public final class BankCategories {
     /** Checked in order; direction 1 = money in only, -1 = money out only, 0 = either. */
     private static final List<Keyword> KEYWORDS = List.of(
             k("cnss|amo|cimr", "SOCIAL_CHARGES", -1),
-            k("dgi|tgr|impots?|tva|is acompte|acompte is|simpl", "TAXES", -1),
+            // "ir" as a whole word: the IR withheld on salaries (TELEPAIEMENT IR SUR SALAIRES) is a tax, checked before SALARIES.
+            k("dgi|tgr|impots?|tva|is acompte|acompte is|simpl|ir|igr", "TAXES", -1),
             k("salaires?|paie|virement de masse|vir masse", "SALARIES", -1),
             k("lydec|redal|amendis|onee|onep|radeema|radeef|radeec|ramsa", "UTILITIES", -1),
             k("iam|maroc telecom|inwi|orange|wana", "TELECOM", -1),

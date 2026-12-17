@@ -138,15 +138,30 @@ public class PayrollCalcService {
                     Boolean.class, orgId, i.employeeId()))) {
                 throw new ResourceNotFoundException("Employee not found");
             }
-            boolean byQuantity = kind.startsWith("OVERTIME_") || kind.equals("UNPAID_LEAVE_DAYS");
-            BigDecimal q = byQuantity ? positive(i.quantity(), "hours or days") : null;
+            boolean byQuantity = kind.startsWith("OVERTIME_") || kind.equals("UNPAID_LEAVE_DAYS") || kind.equals(PayrollEngine.LEAVE_PAYOUT_DAYS);
+            BigDecimal q;
+            if (kind.equals(PayrollEngine.LEAVE_PAYOUT_DAYS)) {
+                // HR's review of a leaver's paid leave: 0 is allowed (nothing owed).
+                if (i.quantity() == null || i.quantity().signum() < 0) throw new IllegalArgumentException("The days of leave paid cannot be negative");
+                q = i.quantity().setScale(2, RoundingMode.HALF_UP);
+            } else {
+                q = byQuantity ? positive(i.quantity(), "hours or days") : null;
+            }
             BigDecimal a = byQuantity ? null : positive(i.amount(), "amount").setScale(2, RoundingMode.HALF_UP);
             String label = i.label() == null || i.label().isBlank() ? null : i.label().trim();
             valid.add(new PayrollDtos.Item(i.employeeId(), kind, label, q, a));
         }
         jdbc.update("DELETE FROM payslip_item WHERE organization_id = ? AND calc_run_id = ?", orgId, id);
+        jdbc.update("DELETE FROM payroll_leave_payout WHERE organization_id = ? AND calc_run_id = ?", orgId, id);
         int pos = 0;
+        java.util.Set<UUID> payouts = new java.util.HashSet<>();
         for (PayrollDtos.Item i : valid) {
+            if (i.kind().equals(PayrollEngine.LEAVE_PAYOUT_DAYS)) {
+                if (!payouts.add(i.employeeId())) throw new IllegalArgumentException("One figure of leave paid per employee");
+                jdbc.update("INSERT INTO payroll_leave_payout (organization_id, calc_run_id, employee_id, days, note) VALUES (?, ?, ?, ?, ?)",
+                        orgId, id, i.employeeId(), i.quantity(), i.label());
+                continue;
+            }
             jdbc.update("""
                     INSERT INTO payslip_item (organization_id, calc_run_id, employee_id, kind, label, quantity, amount, position)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -268,6 +283,10 @@ public class PayrollCalcService {
             items.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new PayrollEngine.Item(
                     rs.getString("kind"), rs.getString("label"), rs.getBigDecimal("quantity"), rs.getBigDecimal("amount")));
         }, orgId, runId);
+        jdbc.query("SELECT * FROM payroll_leave_payout WHERE organization_id = ? AND calc_run_id = ?", rs -> {
+            items.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new PayrollEngine.Item(
+                    PayrollEngine.LEAVE_PAYOUT_DAYS, rs.getString("note"), rs.getBigDecimal("days"), null));
+        }, orgId, runId);
         // HR step 2: the salary in force at the month's end and the cost centre of the employee's unit.
         List<PayrollEngine.EmployeeInput> staff = hr.forPayroll(orgId, month, employees(orgId, month));
         // HR step 3: approved leave and sick leave give the days off the gross and what the payslip shows.
@@ -284,11 +303,23 @@ public class PayrollCalcService {
                     + "before calculating the month");
         }
         List<PayrollEngine.Result> results = new ArrayList<>();
+        java.util.Set<UUID> proposedPayout = new java.util.HashSet<>();
         for (PayrollEngine.EmployeeInput e : staff) {
             List<PayrollEngine.Item> own = new ArrayList<>(items.getOrDefault(e.id(), List.of()));
             HrLeaveDtos.PayrollMonth away = absences.get(e.id());
             if (away != null) own.addAll(away.items());
             own.addAll(overtime.getOrDefault(e.id(), List.of()));
+            // A leaver's paid leave (art. 251-252): HR's own figure wins (0 included); else Bento proposes the balance.
+            boolean typed = own.stream().anyMatch(i -> PayrollEngine.LEAVE_PAYOUT_DAYS.equals(i.kind()));
+            if (!typed && away != null && away.payoutDays() != null && away.payoutDays().signum() > 0) {
+                own.add(new PayrollEngine.Item(PayrollEngine.LEAVE_PAYOUT_DAYS, "Proposé d'après le solde de congés", away.payoutDays(), null));
+                proposedPayout.add(e.id());
+            }
+            // Paid partly by commission or piece rate: the seniority base of the three previous months (art. 354).
+            if (els.getOrDefault(e.id(), List.of()).stream().anyMatch(x -> x.variablePay() && x.amount() != null && x.amount().signum() > 0)) {
+                BigDecimal average = seniorityAverage(orgId, e.id(), month);
+                if (average != null) own.add(new PayrollEngine.Item(PayrollEngine.SENIORITY_AVERAGE, null, null, average));
+            }
             PayrollEngine.Result r = PayrollEngine.calculate(e, own, els.getOrDefault(e.id(), List.of()), p, month);
             if (r != null) results.add(r);
         }
@@ -305,20 +336,20 @@ public class PayrollCalcService {
                         ir_before_family, family_deduction, ir, non_taxable, advances, net_pay, cnss_employer, amo_employer,
                         family_allowance, training_tax, employer_total, warnings, cimr_employee, cimr_employer, ir_deductions, department,
                         cimr_number, days_present, paid_leave_days, paid_leave_balance, sick_days_employer, sick_days_cnss,
-                        sick_days_unpaid, other_absence_days)
+                        sick_days_unpaid, other_absence_days, seniority_base, leave_payout_days)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     RETURNING id
                     """, UUID.class, orgId, runId, e.id(), e.name(), e.cin(), e.cnssNumber(), e.jobTitle(), e.maritalStatus(),
                     e.dependents(), e.hireDate(), e.contractType(), e.costCenterId(), e.baseSalary(), r.daysWorked(), r.daysInMonth(),
                     r.seniorityYears(), r.seniorityRate(), r.gross(), r.grossCnss(), r.cnssEmployee(), r.amoEmployee(), r.proExpenses(),
                     r.netTaxable(), r.irBeforeFamily(), r.familyDeduction(), r.ir(), r.nonTaxable(), r.advances(), r.netPay(),
                     r.cnssEmployer(), r.amoEmployer(), r.familyAllowance(), r.trainingTax(), r.employerTotal(),
-                    r.warnings().isEmpty() ? null : String.join(",", r.warnings()), r.cimrEmployee(), r.cimrEmployer(), r.irDeductions(),
+                    warnings(r, proposedPayout.contains(e.id())), r.cimrEmployee(), r.cimrEmployer(), r.irDeductions(),
                     e.department(), e.cimrNumber(), away == null ? null : away.daysPresent(), away == null ? null : away.paidLeaveDays(),
                     away == null ? null : away.paidLeaveBalance(), away == null ? null : away.sickDaysEmployer(),
                     away == null ? null : away.sickDaysCnss(), away == null ? null : away.sickDaysUnpaid(),
-                    away == null ? null : away.otherAbsenceDays());
+                    away == null ? null : away.otherAbsenceDays(), r.seniorityBase(), r.leavePayoutDays());
             List<Object[]> lines = new ArrayList<>();
             for (PayrollEngine.Line l : r.lines()) {
                 lines.add(new Object[]{slip, l.position(), l.code(), l.label(), l.section(), l.base(), l.rate(), l.quantity(), l.amount(),
@@ -334,12 +365,44 @@ public class PayrollCalcService {
                 + "version = version + 1 WHERE id = ?", snapshot(p), runId);
     }
 
+    /** The payslip's warnings; a leave payout Bento proposed asks HR to check its days. */
+    private static String warnings(PayrollEngine.Result r, boolean proposedPayout) {
+        List<String> w = new ArrayList<>(r.warnings());
+        if (proposedPayout) w.add("LEAVE_PAYOUT_TO_REVIEW");
+        return w.isEmpty() ? null : String.join(",", w);
+    }
+
+    /**
+     * The average seniority base of the employee's three previous validated months (art. 354), or null when Bento has none.
+     * Months calculated before V72 have no stored base: their taxable gross less the bonus stands for it.
+     */
+    private BigDecimal seniorityAverage(UUID orgId, UUID employeeId, YearMonth month) {
+        List<BigDecimal> bases = jdbc.queryForList("""
+                SELECT coalesce(s.seniority_base, s.gross - coalesce((SELECT sum(l.amount) FROM payslip_line l
+                    WHERE l.payslip_id = s.id AND l.code = 'SENIORITY'), 0))
+                FROM payslip s JOIN payroll_calc_run r ON r.id = s.calc_run_id
+                WHERE s.organization_id = ? AND s.employee_id = ? AND r.status = 'VALIDATED' AND r.deleted_at IS NULL
+                    AND r.period >= ? AND r.period < ?
+                ORDER BY r.period DESC LIMIT 3
+                """, BigDecimal.class, orgId, employeeId, month.minusMonths(3).toString(), month.toString());
+        if (bases.isEmpty()) return null;
+        return bases.stream().reduce(BigDecimal.ZERO, BigDecimal::add)
+                .divide(BigDecimal.valueOf(bases.size()), 2, java.math.RoundingMode.HALF_UP);
+    }
+
+    /** An allowance flag from V72; a row from before it (null) follows taxable. */
+    private static boolean orTaxable(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        boolean v = rs.getBoolean(column);
+        return rs.wasNull() ? rs.getBoolean("taxable") : v;
+    }
+
     /** The employees employed some day of the month, with their recurring allowances. */
-    private List<PayrollEngine.EmployeeInput> employees(UUID orgId, YearMonth month) {
+    List<PayrollEngine.EmployeeInput> employees(UUID orgId, YearMonth month) {
         Map<UUID, List<PayrollEngine.Allowance>> allowances = new HashMap<>();
         jdbc.query("SELECT * FROM employee_allowance WHERE organization_id = ? AND deleted_at IS NULL ORDER BY position", rs -> {
             allowances.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new PayrollEngine.Allowance(
-                    rs.getString("label"), rs.getBigDecimal("amount"), rs.getBoolean("taxable"), rs.getBoolean("cnss_subject")));
+                    rs.getString("label"), rs.getBigDecimal("amount"), rs.getBoolean("taxable"), rs.getBoolean("cnss_subject"),
+                    orTaxable(rs, "in_seniority_base"), orTaxable(rs, "in_overtime_base")));
         }, orgId);
         return jdbc.query("""
                 SELECT * FROM employee WHERE organization_id = ? AND deleted_at IS NULL AND monthly_gross > 0
@@ -409,10 +472,15 @@ public class PayrollCalcService {
             net = net.add(s.netPay());
             employer = employer.add(s.employerTotal());
         }
-        List<PayrollDtos.Item> items = details ? jdbc.query(
+        List<PayrollDtos.Item> items = details ? new ArrayList<>(jdbc.query(
                 "SELECT * FROM payslip_item WHERE organization_id = ? AND calc_run_id = ? ORDER BY position",
                 (rs, i) -> new PayrollDtos.Item(rs.getObject("employee_id", UUID.class), rs.getString("kind"), rs.getString("label"),
-                        rs.getBigDecimal("quantity"), rs.getBigDecimal("amount")), orgId, id) : List.of();
+                        rs.getBigDecimal("quantity"), rs.getBigDecimal("amount")), orgId, id)) : List.of();
+        if (details) {
+            items.addAll(jdbc.query("SELECT * FROM payroll_leave_payout WHERE organization_id = ? AND calc_run_id = ?",
+                    (rs, i) -> new PayrollDtos.Item(rs.getObject("employee_id", UUID.class), PayrollEngine.LEAVE_PAYOUT_DAYS,
+                            rs.getString("note"), rs.getBigDecimal("days"), null), orgId, id));
+        }
         return new PayrollDtos.CalcRun(c.id(), c.period(), c.status(), c.paymentDate(), c.calculatedAt(), c.validatedAt(),
                 c.payrollRunId(), c.entryId(), slips.size(), gross, social, ir, adv, net, employer, details ? slips : List.of(), items);
     }
@@ -448,7 +516,8 @@ public class PayrollCalcService {
                     rs.getBigDecimal("cimr_employee"), rs.getBigDecimal("cimr_employer"), rs.getBigDecimal("ir_deductions"),
                     (Integer) rs.getObject("days_present"), rs.getBigDecimal("paid_leave_days"), rs.getBigDecimal("paid_leave_balance"),
                     (Integer) rs.getObject("sick_days_employer"), (Integer) rs.getObject("sick_days_cnss"),
-                    (Integer) rs.getObject("sick_days_unpaid"), rs.getBigDecimal("other_absence_days"));
+                    (Integer) rs.getObject("sick_days_unpaid"), rs.getBigDecimal("other_absence_days"),
+                    rs.getBigDecimal("seniority_base"), rs.getBigDecimal("leave_payout_days"));
         }, orgId, runId);
     }
 

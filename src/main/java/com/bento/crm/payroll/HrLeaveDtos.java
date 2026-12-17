@@ -126,6 +126,8 @@ public final class HrLeaveDtos {
      * days split into waiting days the employer pays, waiting days not paid, and days from the 4th the CNSS indemnifies
      * (the employer may keep paying the salary on those too).
      */
+    /** payoutDays: for an employee leaving this month, the paid leave owed (art. 251-252), proposed for HR to review; else null. */
     public record PayrollMonth(List<PayrollEngine.Item> items, int daysPresent, BigDecimal paidLeaveDays, BigDecimal paidLeaveBalance,
-                               int sickDaysEmployer, int sickDaysCnss, int sickDaysUnpaid, BigDecimal otherAbsenceDays) {}
+                               int sickDaysEmployer, int sickDaysCnss, int sickDaysUnpaid, BigDecimal otherAbsenceDays,
+                               BigDecimal payoutDays) {}
 }

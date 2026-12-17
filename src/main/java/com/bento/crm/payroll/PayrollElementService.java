@@ -46,7 +46,19 @@ public class PayrollElementService {
 
     /** Bento's elements, created for each organization the first time it opens them. */
     record SystemElement(String code, String label, String group, String inputMode, boolean cnss, boolean ir, String capParameter,
-                         boolean recurring, String account, int position) {}
+                         boolean recurring, String account, int position, boolean seniority, boolean overtime, boolean variable,
+                         boolean loan) {
+
+        /** The audit defaults (V72): a taxable part of gross counts in both bases, the rest in neither. */
+        SystemElement(String code, String label, String group, String inputMode, boolean cnss, boolean ir, String capParameter,
+                      boolean recurring, String account, int position) {
+            this(code, label, group, inputMode, cnss, ir, capParameter, recurring, account, position,
+                    PayrollEngine.G_GROSS.equals(group) && ir, PayrollEngine.G_GROSS.equals(group) && ir, false, false);
+        }
+    }
+
+    public static final String YEAR_END_BONUS = "TREIZIEME_MOIS";
+    public static final String LOAN = "PRET";
 
     static final List<SystemElement> SYSTEM = List.of(
             new SystemElement("TRANSPORT", "Indemnité de transport", PayrollEngine.G_ADD_TO_NET, "AMOUNT", false, false,
@@ -55,9 +67,18 @@ public class PayrollElementService {
                     PayrollParameters.MEAL_EXEMPT_CAP_MONTH, false, "6171", 20),
             new SystemElement("DEPLACEMENT", "Indemnité de déplacement", PayrollEngine.G_ADD_TO_NET, "AMOUNT", false, false,
                     PayrollParameters.TRAVEL_EXEMPT_CAP_MONTH, false, "6171", 30),
-            new SystemElement("CAISSE", "Allocation de caisse", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false, "6171", 40),
+            // A responsibility allowance: not in the seniority base (art. 353, 5°), part of the salary for overtime (art. 202).
+            new SystemElement("CAISSE", "Allocation de caisse", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false, "6171", 40,
+                    false, true, false, false),
             new SystemElement("PRIME", "Prime", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false, "6171", 50),
-            new SystemElement(COMMISSION, "Commissions sur ventes", PayrollEngine.G_GROSS, "QTY_X_RATE", true, true, null, false, "6171", 60),
+            new SystemElement(COMMISSION, "Commissions sur ventes", PayrollEngine.G_GROSS, "QTY_X_RATE", true, true, null, false, "6171", 60,
+                    true, true, true, false),
+            // A year-end gratification: out of the seniority base (art. 353, 3°) and of the hourly rate of overtime.
+            new SystemElement(YEAR_END_BONUS, "13e mois", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false, "6171", 55,
+                    false, false, false, false),
+            // Repays a loan from the employer (3431): at most a tenth of the salary due (art. 386). Not for salary advances.
+            new SystemElement(LOAN, "Remboursement de prêt", PayrollEngine.G_DEDUCT_FROM_NET, "AMOUNT", false, false, null, true,
+                    "3431", 72, false, false, false, true),
             new SystemElement("RETENUE", "Retenue sur salaire", PayrollEngine.G_DEDUCT_FROM_NET, "AMOUNT", false, false, null, false,
                     "4432", 70),
             new SystemElement(HOUSING_ALLOWANCE, "Indemnité de logement", PayrollEngine.G_GROSS, "AMOUNT", true, true, null, false, "6171", 45),
@@ -76,8 +97,8 @@ public class PayrollElementService {
     void ensure(UUID orgId) {
         jdbc.batchUpdate("""
                 INSERT INTO payroll_element (organization_id, code, label, grp, input_mode, cnss_subject, ir_subject, cap_parameter,
-                    recurring, account_code, system, position)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?)
+                    recurring, account_code, system, position, in_seniority_base, in_overtime_base, variable_pay, loan_repayment)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, ?, ?, ?, ?, ?)
                 ON CONFLICT (organization_id, code) WHERE deleted_at IS NULL DO NOTHING
                 """, SYSTEM, SYSTEM.size(), (ps, s) -> {
             ps.setObject(1, orgId);
@@ -91,6 +112,10 @@ public class PayrollElementService {
             ps.setBoolean(9, s.recurring());
             ps.setString(10, s.account());
             ps.setInt(11, s.position());
+            ps.setBoolean(12, s.seniority());
+            ps.setBoolean(13, s.overtime());
+            ps.setBoolean(14, s.variable());
+            ps.setBoolean(15, s.loan());
         });
     }
 
@@ -120,7 +145,9 @@ public class PayrollElementService {
                     rs.getString("input_mode"), rs.getBigDecimal("default_value"), rs.getBoolean("cnss_subject"),
                     rs.getBoolean("ir_subject"), rs.getBigDecimal("exempt_cap"), rs.getString("cap_parameter"),
                     rs.getBoolean("recurring"), rs.getString("account_code"), rs.getBoolean("system"), rs.getBoolean("active"),
-                    rs.getInt("position"), rs.getBoolean("used"), assignments.getOrDefault(id, List.of()));
+                    rs.getInt("position"), rs.getBoolean("used"), assignments.getOrDefault(id, List.of()),
+                    rs.getBoolean("in_seniority_base"), rs.getBoolean("in_overtime_base"), rs.getBoolean("variable_pay"),
+                    rs.getBoolean("loan_repayment"));
         }, orgId);
     }
 
@@ -145,10 +172,14 @@ public class PayrollElementService {
             PayrollCoreDtos.Element e = get(id);
             if (e.system()) {
                 // Bento's elements: label, default value, account and active only (the cap comes from the parameters).
+                // What counts in the seniority and overtime bases is the organization's reading of its contracts: editable.
+                boolean gross = PayrollEngine.G_GROSS.equals(e.group()) || PayrollEngine.G_ADD_TO_NET.equals(e.group());
                 jdbc.update("""
-                        UPDATE payroll_element SET label = ?, default_value = ?, account_code = ?, active = ?, updated_at = now()
+                        UPDATE payroll_element SET label = ?, default_value = ?, account_code = ?, active = ?,
+                            in_seniority_base = ?, in_overtime_base = ?, updated_at = now()
                         WHERE organization_id = ? AND id = ?
-                        """, label, def, account, active, orgId, id);
+                        """, label, def, account, active, gross && flag(r.inSeniorityBase(), e.inSeniorityBase()),
+                        gross && flag(r.inOvertimeBase(), e.inOvertimeBase()), orgId, id);
                 return get(id);
             }
         }
@@ -173,6 +204,12 @@ public class PayrollElementService {
             ir = false;
         }
         boolean recurring = Boolean.TRUE.equals(r.recurring());
+        boolean deduction = PayrollEngine.G_DEDUCT_FROM_NET.equals(group);
+        boolean defaultBases = PayrollEngine.G_GROSS.equals(group) && ir;
+        boolean inSeniority = !deduction && flag(r.inSeniorityBase(), defaultBases);
+        boolean inOvertime = !deduction && flag(r.inOvertimeBase(), defaultBases);
+        boolean variable = PayrollEngine.G_GROSS.equals(group) && Boolean.TRUE.equals(r.variablePay());
+        boolean loan = deduction && Boolean.TRUE.equals(r.loanRepayment());
         if (id == null) {
             String code = upper(r.code());
             if (!CODE.matcher(code).matches()) {
@@ -185,18 +222,22 @@ public class PayrollElementService {
             try {
                 id = jdbc.queryForObject("""
                         INSERT INTO payroll_element (organization_id, code, label, grp, input_mode, default_value, cnss_subject, ir_subject,
-                            exempt_cap, recurring, account_code, active, position)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100) RETURNING id
-                        """, UUID.class, orgId, code, label, group, mode, def, cnss, ir, cap, recurring, account, active);
+                            exempt_cap, recurring, account_code, active, position, in_seniority_base, in_overtime_base, variable_pay,
+                            loan_repayment)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 100, ?, ?, ?, ?) RETURNING id
+                        """, UUID.class, orgId, code, label, group, mode, def, cnss, ir, cap, recurring, account, active, inSeniority,
+                        inOvertime, variable, loan);
             } catch (DuplicateKeyException e) {
                 throw new IllegalArgumentException("Another element already has the code " + code);
             }
         } else {
             jdbc.update("""
                     UPDATE payroll_element SET label = ?, grp = ?, input_mode = ?, default_value = ?, cnss_subject = ?, ir_subject = ?,
-                        exempt_cap = ?, recurring = ?, account_code = ?, active = ?, updated_at = now()
+                        exempt_cap = ?, recurring = ?, account_code = ?, active = ?, in_seniority_base = ?, in_overtime_base = ?,
+                        variable_pay = ?, loan_repayment = ?, updated_at = now()
                     WHERE organization_id = ? AND id = ?
-                    """, label, group, mode, def, cnss, ir, cap, recurring, account, active, orgId, id);
+                    """, label, group, mode, def, cnss, ir, cap, recurring, account, active, inSeniority, inOvertime, variable, loan,
+                    orgId, id);
             if (!recurring) {
                 jdbc.update("UPDATE payroll_element_assignment SET deleted_at = now() WHERE organization_id = ? AND element_id = ? "
                         + "AND deleted_at IS NULL", orgId, id);
@@ -490,7 +531,8 @@ public class PayrollElementService {
 
     /** An element as the calculation reads it. */
     record Def(UUID id, String code, String label, String group, String inputMode, BigDecimal defaultValue, boolean cnss, boolean ir,
-               BigDecimal exemptCap, String capParameter, boolean recurring, String account, boolean active) {}
+               BigDecimal exemptCap, String capParameter, boolean recurring, String account, boolean active, boolean inSeniorityBase,
+               boolean inOvertimeBase, boolean variablePay, boolean loanRepayment) {}
 
     Map<String, Def> definitions(UUID orgId) {
         ensure(orgId);
@@ -499,7 +541,8 @@ public class PayrollElementService {
             out.put(rs.getString("code"), new Def(rs.getObject("id", UUID.class), rs.getString("code"), rs.getString("label"),
                     rs.getString("grp"), rs.getString("input_mode"), rs.getBigDecimal("default_value"), rs.getBoolean("cnss_subject"),
                     rs.getBoolean("ir_subject"), rs.getBigDecimal("exempt_cap"), rs.getString("cap_parameter"),
-                    rs.getBoolean("recurring"), rs.getString("account_code"), rs.getBoolean("active")));
+                    rs.getBoolean("recurring"), rs.getString("account_code"), rs.getBoolean("active"), rs.getBoolean("in_seniority_base"),
+                    rs.getBoolean("in_overtime_base"), rs.getBoolean("variable_pay"), rs.getBoolean("loan_repayment")));
         }, orgId);
         return out;
     }
@@ -586,7 +629,9 @@ public class PayrollElementService {
                 BigDecimal sales = PayrollEngine.money(units.multiply(price));
                 list.add(new PayrollEngine.Element(COMMISSION, label != null ? label : "Commission " + rs.getString("sku") + " – "
                         + rs.getString("product_name"), PayrollEngine.G_GROSS, commission == null || commission.cnss(),
-                        commission == null || commission.ir(), null, null, sales, rate, units, PayrollEngine.money(sales.multiply(rate)), false));
+                        commission == null || commission.ir(), null, null, sales, rate, units, PayrollEngine.money(sales.multiply(rate)), false,
+                        commission == null || commission.inSeniorityBase(), commission == null || commission.inOvertimeBase(),
+                        commission == null || commission.variablePay(), false));
                 return;
             }
             Def d = byId.get(rs.getObject("element_id", UUID.class));
@@ -626,10 +671,14 @@ public class PayrollElementService {
         boolean prorate = recurring && !"QTY_X_RATE".equals(d.inputMode());
         return new PayrollEngine.Element(d.code(), label != null ? label : d.label(), d.group(), d.cnss(), d.ir(), cap,
                 d.exemptCap() == null ? d.capParameter() : null, base, rate, "QTY_X_RATE".equals(d.inputMode()) ? qty : null, amount,
-                prorate);
+                prorate, d.inSeniorityBase(), d.inOvertimeBase(), d.variablePay(), d.loanRepayment());
     }
 
     // ── Helpers ──
+
+    private static boolean flag(Boolean asked, boolean otherwise) {
+        return asked == null ? otherwise : asked;
+    }
 
     private void requireEmployee(UUID orgId, UUID employeeId) {
         if (employeeId == null || !Boolean.TRUE.equals(jdbc.queryForObject(

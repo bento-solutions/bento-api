@@ -26,11 +26,21 @@ public final class PayrollCoreDtos {
     public record Element(UUID id, String code, String label, String group, String inputMode, BigDecimal defaultValue,
                           boolean cnssSubject, boolean irSubject, BigDecimal exemptCap, String capParameter, boolean recurring,
                           String accountCode, boolean system, boolean active, int position, boolean used,
-                          List<Assignment> assignments) {}
+                          List<Assignment> assignments, boolean inSeniorityBase, boolean inOvertimeBase, boolean variablePay,
+                          boolean loanRepayment) {}
 
     public record ElementRequest(@Size(max = 40) String code, @Size(max = 120) String label, String group, String inputMode,
                                  BigDecimal defaultValue, Boolean cnssSubject, Boolean irSubject, BigDecimal exemptCap,
-                                 Boolean recurring, @Size(max = 20) String accountCode, Boolean active) {}
+                                 Boolean recurring, @Size(max = 20) String accountCode, Boolean active, Boolean inSeniorityBase,
+                                 Boolean inOvertimeBase, Boolean variablePay, Boolean loanRepayment) {
+
+        /** Without the audit flags (V72): their defaults follow the group. */
+        public ElementRequest(String code, String label, String group, String inputMode, BigDecimal defaultValue, Boolean cnssSubject,
+                              Boolean irSubject, BigDecimal exemptCap, Boolean recurring, String accountCode, Boolean active) {
+            this(code, label, group, inputMode, defaultValue, cnssSubject, irSubject, exemptCap, recurring, accountCode, active,
+                    null, null, null, null);
+        }
+    }
 
     /** Who receives a recurring element: an employee or a department; value and quantity default to the element's. */
     public record Assignment(UUID id, String targetType, UUID employeeId, String employeeName, @Size(max = 80) String department,

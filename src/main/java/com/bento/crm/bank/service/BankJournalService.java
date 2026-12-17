@@ -123,6 +123,12 @@ public class BankJournalService {
         }
         UUID proposed = ledger.proposedAccount(t);
         String[] acc = proposed == null ? null : accounts.get(proposed);
+        if (proposed != null && acc == null) {
+            // An account created while proposing (4443 for the CIMR, once the payroll is recorded).
+            acc = jdbc.query("SELECT code, name FROM ledger_account WHERE organization_id = ? AND id = ?",
+                    (rs, i) -> new String[]{rs.getString(1), rs.getString(2)}, orgId, proposed).stream().findFirst().orElse(null);
+            if (acc != null) accounts.put(proposed, acc);
+        }
         return new BankDtos.JournalLine(t.getId(), t.getBankAccountId(), t.getBookingDate(), t.getDescription(),
                 t.getAmount(), t.getStatus(), t.getCategory(), partnerId, partnerName, t.getInvoiceId(), invoiceNumber,
                 t.getPaymentId(), t.getExpenseId(), Boolean.TRUE.equals(advance) ? Boolean.TRUE : null,

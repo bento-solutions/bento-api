@@ -11,6 +11,7 @@ import com.bento.crm.ledger.service.LedgerPostingSetupService.VatRow;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -29,7 +30,8 @@ import java.util.UUID;
  * The cut-off assistant: it proposes the FNP (goods received, bill not yet in) and FAE (revenue
  * earned, invoice not yet issued) of a date, the user adds prepaid expenses (CCA) and revenue
  * billed in advance (PCA), and posting writes one OD entry on the date and its reversal on the
- * next day. Receipts and deliveries themselves post nothing.
+ * next day. Receipts and deliveries themselves post nothing. With the payroll, it also proposes what the staff has
+ * earned and not been paid (PAY, credited to 4437) and its employer charges (SOC, credited to 4447).
  */
 @Service
 @RequiredArgsConstructor
@@ -46,6 +48,10 @@ public class LedgerCutoffService {
     private final LedgerEntryService entryService;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbc;
+    private final ObjectProvider<PayrollCutoffSource> payroll;
+
+    static final String STAFF_ACCRUED = "4437";
+    static final String SOCIAL_ACCRUED = "4447";
 
     private UUID org() {
         UUID orgId = TenantContext.getCurrentOrganizationId();
@@ -61,8 +67,30 @@ public class LedgerCutoffService {
         if (date == null) throw new IllegalArgumentException("The date is required");
         Snapshot s = postingSetup.snapshot(orgId);
         Map<UUID, String> codes = accountCodes(orgId);
+        List<LedgerClosingDtos.CutoffItem> pay = new ArrayList<>();
+        List<LedgerClosingDtos.CutoffItem> soc = new ArrayList<>();
+        PayrollCutoffSource source = payroll.getIfAvailable();
+        List<PayrollCutoffSource.Accrual> accruals = source == null ? List.of() : source.accruals(orgId, date);
+        if (!accruals.isEmpty()) ensurePayrollAccounts(orgId);
+        for (PayrollCutoffSource.Accrual a : accruals) {
+            UUID account = posting.accountId(orgId, a.debitAccount());
+            LedgerClosingDtos.CutoffItem item = new LedgerClosingDtos.CutoffItem(a.key(), "PAYROLL", null, null, null, a.label(),
+                    SignedLines.money(a.amount()), null, BigDecimal.ZERO, account, a.debitAccount());
+            (a.type().equals("SOC") ? soc : pay).add(item);
+        }
         return new LedgerClosingDtos.CutoffProposals(date, fnp(orgId, s, date, codes), fae(orgId, s, date, codes),
-                List.of(), List.of());
+                List.of(), List.of(), pay, soc);
+    }
+
+    /** 4437 and 4447 (PCGE: charges du personnel à payer, charges sociales à payer), created when the chart lacks them. */
+    private void ensurePayrollAccounts(UUID orgId) {
+        for (String[] a : new String[][]{{STAFF_ACCRUED, "Charges du personnel à payer"}, {SOCIAL_ACCRUED, "Charges sociales à payer"}}) {
+            jdbc.update("""
+                    INSERT INTO ledger_account (organization_id, code, name, account_class, kind, is_system)
+                    VALUES (?, ?, ?, 4, ?, TRUE)
+                    ON CONFLICT (organization_id, code) WHERE deleted_at IS NULL DO NOTHING
+                    """, orgId, a[0], a[1], com.bento.crm.ledger.model.LedgerAccount.kindOf(a[0]).name());
+        }
     }
 
     private record PartnerGroups(String name, UUID businessGroupId) {}
@@ -262,6 +290,11 @@ public class LedgerCutoffService {
         UUID faeVat = posting.accountId(orgId, "4458");
         UUID cca = posting.accountId(orgId, "3491");
         UUID pca = posting.accountId(orgId, "4491");
+        boolean payrollLines = r.lines().stream().anyMatch(l -> l != null && l.type() != null
+                && List.of("PAY", "SOC").contains(l.type().trim().toUpperCase(Locale.ROOT)));
+        if (payrollLines) ensurePayrollAccounts(orgId);
+        UUID staffAccrued = payrollLines ? posting.accountId(orgId, STAFF_ACCRUED) : null;
+        UUID socialAccrued = payrollLines ? posting.accountId(orgId, SOCIAL_ACCRUED) : null;
         SignedLines lines = new SignedLines();
         int n = 0;
         for (LedgerClosingDtos.CutoffLine l : r.lines()) {
@@ -302,7 +335,15 @@ public class LedgerCutoffService {
                     lines.add(l.accountId(), null, null, base, label);
                     lines.add(pca, null, null, base.negate(), label);
                 }
-                default -> throw new IllegalArgumentException("Line " + n + ": the type is FNP, FAE, CCA or PCA");
+                case "PAY" -> {
+                    lines.add(l.accountId(), null, null, base, label);
+                    lines.add(staffAccrued, null, null, base.negate(), label);
+                }
+                case "SOC" -> {
+                    lines.add(l.accountId(), null, null, base, label);
+                    lines.add(socialAccrued, null, null, base.negate(), label);
+                }
+                default -> throw new IllegalArgumentException("Line " + n + ": the type is FNP, FAE, CCA, PCA, PAY or SOC");
             }
         }
         List<LedgerPostingService.PostingLine> posted = lines.lines();

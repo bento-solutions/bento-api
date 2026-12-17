@@ -166,7 +166,10 @@ class PayrollTest extends IntegrationTestBase {
                 %2$s;%2$s;VIR MASSE SALAIRES OCTOBRE;26 000,00;;24 000,00
                 %2$s;%2$s;PRLV CNSS OCTOBRE;7 734,00;;16 266,00
                 %2$s;%2$s;PAIEMENT DGI IR OCTOBRE;2 656,00;;13 610,00
-                ;;SOLDE FINAL;;;13 610,00
+                %2$s;%2$s;PRLV CIMR NOVEMBRE;1 200,00;;12 410,00
+                %2$s;%2$s;TELEPAIEMENT IR SUR SALAIRES NOVEMBRE;2 700,00;;9 710,00
+                %2$s;%2$s;VIREMENT SALAIRES NOVEMBRE;5 000,00;;4 710,00
+                ;;SOLDE FINAL;;;4 710,00
                 """.formatted(RIB, d);
         mockMvc.perform(multipart("/bank/accounts/" + bank + "/statements")
                 .file(new MockMultipartFile("file", "releve.csv", "text/csv", csv.getBytes(StandardCharsets.ISO_8859_1)))
@@ -175,6 +178,9 @@ class PayrollTest extends IntegrationTestBase {
         assertThat(before.get("VIR MASSE SALAIRES OCTOBRE")).isEqualTo("6171");
         assertThat(before.get("PRLV CNSS OCTOBRE")).isEqualTo("6174");
         assertThat(before.get("PAIEMENT DGI IR OCTOBRE")).isEqualTo("6161");
+        // The IR withheld on salaries is a tax, even when the line says "salaires" (audit, point 6).
+        assertThat(before.get("TELEPAIEMENT IR SUR SALAIRES NOVEMBRE")).isEqualTo("6161");
+        assertThat(before.get("VIREMENT SALAIRES NOVEMBRE")).isEqualTo("6171");
 
         json(post("/payroll-runs"), token, "{\"period\": \"2026-10\", \"grossSalaries\": 30000, \"employeeSocial\": 1344, \"incomeTax\": 2656, \"employerSocial\": 6390}", 201);
         assertThat(json(get("/ledger/posting-setup"), token, null, 200).get("payrollActive").asBoolean()).isTrue();
@@ -182,6 +188,20 @@ class PayrollTest extends IntegrationTestBase {
         assertThat(after.get("VIR MASSE SALAIRES OCTOBRE")).isEqualTo("4432");
         assertThat(after.get("PRLV CNSS OCTOBRE")).isEqualTo("4441");
         assertThat(after.get("PAIEMENT DGI IR OCTOBRE")).isEqualTo("4452");
+        // Audit, points 5-6: the CIMR clears 4443 (created when missing), the IR withheld 4452, salaries stay 4432.
+        assertThat(after.get("PRLV CIMR NOVEMBRE")).isEqualTo("4443");
+        assertThat(after.get("TELEPAIEMENT IR SUR SALAIRES NOVEMBRE")).isEqualTo("4452");
+        assertThat(after.get("VIREMENT SALAIRES NOVEMBRE")).isEqualTo("4432");
+        // ... or the accounts the organization chose for its payroll entry.
+        json(put("/payroll-settings/accounts"), token, """
+                [{"elementCode": "CIMR", "creditAccount": "4438"}, {"elementCode": "IR", "creditAccount": "4458"},
+                 {"elementCode": "NET_PAY", "creditAccount": "4438"}]""", 200);
+        Map<String, String> mapped = proposed(token, bank);
+        assertThat(mapped.get("PRLV CIMR NOVEMBRE")).isEqualTo("4438");
+        assertThat(mapped.get("TELEPAIEMENT IR SUR SALAIRES NOVEMBRE")).isEqualTo("4458");
+        assertThat(mapped.get("PAIEMENT DGI IR OCTOBRE")).isEqualTo("4458");
+        assertThat(mapped.get("VIREMENT SALAIRES NOVEMBRE")).isEqualTo("4438");
+        assertThat(mapped.get("PRLV CNSS OCTOBRE")).isEqualTo("4441");
     }
 
     private Map<String, String> proposed(String token, String bank) throws Exception {
