@@ -95,6 +95,11 @@ public class CreatePartnerRequest {
     @com.fasterxml.jackson.annotation.JsonAlias("supplier_group_id")
     private java.util.UUID supplierGroupId;
 
+    /** The expense account a supplier's bills usually go to; on an update, as the groups above. */
+    @JsonProperty("expenseAccountId")
+    @com.fasterxml.jackson.annotation.JsonAlias("expense_account_id")
+    private java.util.UUID expenseAccountId;
+
     @JsonProperty("businessGroupId")
     @com.fasterxml.jackson.annotation.JsonAlias("business_group_id")
     private java.util.UUID businessGroupId;
@@ -104,6 +109,9 @@ public class CreatePartnerRequest {
 
     @com.fasterxml.jackson.annotation.JsonIgnore
     private boolean supplierGroupIdSet;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean expenseAccountIdSet;
 
     @com.fasterxml.jackson.annotation.JsonIgnore
     private boolean businessGroupIdSet;
@@ -116,6 +124,11 @@ public class CreatePartnerRequest {
     public void setSupplierGroupId(java.util.UUID id) {
         this.supplierGroupId = id;
         this.supplierGroupIdSet = true;
+    }
+
+    public void setExpenseAccountId(java.util.UUID id) {
+        this.expenseAccountId = id;
+        this.expenseAccountIdSet = true;
     }
 
     public void setBusinessGroupId(java.util.UUID id) {

@@ -9,6 +9,7 @@ import com.bento.crm.invoice.dto.CreateInvoiceRequest;
 import com.bento.crm.invoice.model.Invoice;
 import com.bento.crm.invoice.repository.InvoiceTemplateRepository;
 import com.bento.crm.invoice.service.InvoiceService;
+import com.bento.crm.ledger.service.ExpenseAccountService;
 import com.bento.crm.partner.dto.CreatePartnerRequest;
 import com.bento.crm.partner.model.CustomerCard;
 import com.bento.crm.partner.model.Partner;
@@ -48,19 +49,23 @@ public class VendorInvoiceBooker {
     private final InvoiceTemplateRepository templateRepository;
     private final StoredFileRepository fileRepository;
     private final AiProperties aiProperties;
+    private final ExpenseAccountService expenseAccounts;
     private final JdbcTemplate jdbc;
 
-    public record Decision(boolean book, boolean duplicate, UUID partnerId, List<String> reasons) {}
+    /** @param expenseAccountId the account the bill would go to, or null when a person must choose it */
+    public record Decision(boolean book, boolean duplicate, UUID partnerId, List<String> reasons, UUID expenseAccountId) {}
 
     /** The fields needed to book, as read by the AI or corrected by a person. */
     public record Fields(UUID partnerId, String supplierName, String supplierIce, String supplierIf, String supplierEmail,
                          String supplierPhone, String invoiceNumber, LocalDate invoiceDate, LocalDate dueDate,
-                         BigDecimal subtotal, BigDecimal tax, BigDecimal total, List<DocumentExtraction.Line> lines) {
+                         BigDecimal subtotal, BigDecimal tax, BigDecimal total, List<DocumentExtraction.Line> lines,
+                         UUID expenseAccountId, Boolean rememberExpenseAccount) {
 
-        public static Fields of(DocumentExtraction e, UUID partnerId) {
+        /** As read, with the account Bento worked out; it is not kept for the supplier, as no person chose it. */
+        public static Fields of(DocumentExtraction e, UUID partnerId, UUID expenseAccountId) {
             return new Fields(partnerId, e.supplierName(), e.supplierIce(), e.supplierIf(), e.supplierEmail(),
                     e.supplierPhone(), e.invoiceNumber(), e.invoiceDate(), e.dueDate(), e.subtotal(), e.tax(), e.total(),
-                    e.lines());
+                    e.lines(), expenseAccountId, false);
         }
     }
 
@@ -112,7 +117,18 @@ public class VendorInvoiceBooker {
         if (duplicate) {
             reasons.add("Invoice " + e.invoiceNumber() + " from this supplier is already booked");
         }
-        return new Decision(reasons.isEmpty(), duplicate, partnerId, reasons);
+        UUID account = expenseAccounts.suggest(orgId, partnerId, text(e.lines())).map(ExpenseAccountService.Suggestion::id)
+                .orElse(null);
+        if (account == null) {
+            reasons.add("Choose the expense account");
+        }
+        return new Decision(reasons.isEmpty(), duplicate, partnerId, reasons, account);
+    }
+
+    /** What the lines say, to work out the expense account from. */
+    public static String text(List<DocumentExtraction.Line> lines) {
+        return lines == null ? null : lines.stream().map(DocumentExtraction.Line::description)
+                .filter(java.util.Objects::nonNull).collect(java.util.stream.Collectors.joining(" ; "));
     }
 
     /** Books the invoice and returns it. The caller has checked the fields. */
@@ -169,6 +185,8 @@ public class VendorInvoiceBooker {
         r.setTax(tax.setScale(2, RoundingMode.HALF_UP));
         r.setTotal(subtotal.add(tax).setScale(2, RoundingMode.HALF_UP));
         r.setLines(lines(f.lines()));
+        r.setExpenseAccountId(f.expenseAccountId());
+        r.setRememberExpenseAccount(f.rememberExpenseAccount());
         Invoice invoice = invoiceService.createInvoice(orgId, r);
 
         if (fileId == null) {

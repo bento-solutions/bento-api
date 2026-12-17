@@ -29,6 +29,15 @@ public class CreateInvoiceRequest {
     /** The project; left out keeps the current one (or takes the deal's), null clears it. */
     private UUID missionId;
 
+    /**
+     * A supplier bill's expense account. Left out: the supplier's usual one on a new bill, and the
+     * bill's own on an update.
+     */
+    private UUID expenseAccountId;
+
+    /** Keep {@link #expenseAccountId} for the supplier's next bills. Left out: only if it has none yet. */
+    private Boolean rememberExpenseAccount;
+
     @com.fasterxml.jackson.annotation.JsonIgnore
     private boolean missionIdPresent;
 

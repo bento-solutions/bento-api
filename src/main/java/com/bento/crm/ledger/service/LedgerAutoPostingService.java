@@ -389,7 +389,9 @@ public class LedgerAutoPostingService {
                 } else {
                     UUID productGroup = productGroup(orgId, line, s, products);
                     LedgerPostingSetupService.GeneralRow g = s.general(businessGroup, productGroup);
-                    UUID account = customer ? g.salesAccountId() : g.purchaseAccountId();
+                    UUID account = customer ? g.salesAccountId()
+                            : inv.getExpenseAccountId() != null && plainLine(line) ? inv.getExpenseAccountId()
+                            : g.purchaseAccountId();
                     Dimensions dims = customer ? Dimensions.NONE : dimensions.forExpenseLine(account,
                             line.get("missionId") != null ? uuid(line.get("missionId"), "mission") : inv.getMissionId(),
                             uuid(line.get("dealId"), "deal"),
@@ -438,7 +440,8 @@ public class LedgerAutoPostingService {
         if (nets.isEmpty()) {
             LedgerPostingSetupService.GeneralRow g = s.general(businessGroup, s.productGroup(null));
             nets.put(advance ? new NetKey(advanceAccount, partnerId, null)
-                    : new NetKey(customer ? g.salesAccountId() : g.purchaseAccountId(), null, null), netTarget);
+                    : new NetKey(customer ? g.salesAccountId() : inv.getExpenseAccountId() != null
+                            ? inv.getExpenseAccountId() : g.purchaseAccountId(), null, null), netTarget);
         } else {
             BigDecimal netDiff = netTarget.subtract(nets.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add));
             if (netDiff.signum() != 0) {
@@ -535,6 +538,23 @@ public class LedgerAutoPostingService {
 
     private static BigDecimal sum(Map<?, BigDecimal> m) {
         return m.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** A bill line that names no product, product group or asset: it posts on the bill's expense account. */
+    private static boolean plainLine(Map<String, Object> line) {
+        return blank(line.get("productId")) && blank(line.get("productGroupId")) && blank(line.get("fixedAssetId"));
+    }
+
+    private static boolean blank(Object value) {
+        return value == null || value.toString().isBlank();
+    }
+
+    /** Whether some of the bill posts on its own expense account: it has a plain line, or no lines at all. */
+    public boolean usesBillAccount(Invoice bill) {
+        List<Map<String, Object>> priced = bill.getLines() == null ? List.of() : bill.getLines().stream()
+                .filter(l -> l != null && decimal(l.get("qty")) != null && decimal(first(l, "unitPrice", "unit_price")) != null)
+                .toList();
+        return priced.isEmpty() || priced.stream().anyMatch(LedgerAutoPostingService::plainLine);
     }
 
     /** The line's product group: its own override, else its product's, else GOODS for stocked products. */

@@ -25,6 +25,10 @@ public class InvoiceResponse {
     private UUID partnerId;
     private UUID dealId;
     private UUID missionId;
+    /** A supplier bill's own expense account; null when it posts on its groups' purchase account. */
+    private UUID expenseAccountId;
+    private String expenseAccountCode;
+    private String expenseAccountName;
     private UUID purchaseOrderId;
     private Invoice.Status status;
     private String invoiceNumber;
@@ -90,6 +94,7 @@ public class InvoiceResponse {
                 .partnerId(invoice.getPartnerId())
                 .dealId(invoice.getDealId())
                 .missionId(invoice.getMissionId())
+                .expenseAccountId(invoice.getExpenseAccountId())
                 .purchaseOrderId(invoice.getPurchaseOrderId())
                 .status(invoice.getStatus())
                 .invoiceNumber(invoice.getInvoiceNumber())

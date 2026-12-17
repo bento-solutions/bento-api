@@ -205,7 +205,7 @@ public class InboundReviewService {
         }
         Invoice invoice = booker.book(orgId, doc, new VendorInvoiceBooker.Fields(r.partnerId(), r.supplierName(),
                 r.supplierIce(), r.supplierIf(), r.supplierEmail(), r.supplierPhone(), r.invoiceNumber(), r.invoiceDate(),
-                r.dueDate(), r.subtotal(), r.tax(), r.total(), r.lines()));
+                r.dueDate(), r.subtotal(), r.tax(), r.total(), r.lines(), r.expenseAccountId(), r.rememberExpenseAccount()));
         doc.setStatus(InboundDocument.Status.BOOKED);
         doc.setInvoiceId(invoice.getId());
         doc.setPartnerId(invoice.getPartnerId());

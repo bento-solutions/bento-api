@@ -64,7 +64,7 @@ public class VoiceTools {
     /** Tools that change data: available only after the person confirmed a proposal naming them. */
     public static final Set<String> WRITE = Set.of(
             "crm_create_partner", "crm_update_partner",
-            "invoices_create_customer_invoice", "invoices_create_vendor_bill",
+            "invoices_create_customer_invoice", "invoices_create_vendor_bill", "invoices_set_expense_account",
             "files_attach", "tasks_create", "tasks_update", "payroll_save_run",
             "whatsapp_send_message", "whatsapp_cancel_message",
             "bank_import_statement", "bank_match_lines",
@@ -90,6 +90,7 @@ public class VoiceTools {
             Map.entry("crm_update_partner", "Updating the contact"),
             Map.entry("invoices_create_customer_invoice", "Creating the invoice"),
             Map.entry("invoices_create_vendor_bill", "Booking the vendor bill"),
+            Map.entry("invoices_set_expense_account", "Changing the expense account"),
             Map.entry("files_attach", "Attaching the file"),
             Map.entry("tasks_create", "Creating the task"),
             Map.entry("tasks_update", "Updating the task"),

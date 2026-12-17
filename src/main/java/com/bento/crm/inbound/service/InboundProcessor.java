@@ -155,7 +155,7 @@ public class InboundProcessor {
                 d.setStatus(InboundDocument.Status.DUPLICATE);
                 d.setReviewReason(reasons(decision.reasons()));
             } else if (decision.book()) {
-                Invoice invoice = booker.book(d.getOrganizationId(), d, VendorInvoiceBooker.Fields.of(e, decision.partnerId()));
+                Invoice invoice = booker.book(d.getOrganizationId(), d, VendorInvoiceBooker.Fields.of(e, decision.partnerId(), decision.expenseAccountId()));
                 d.setStatus(InboundDocument.Status.BOOKED);
                 d.setInvoiceId(invoice.getId());
                 d.setPartnerId(invoice.getPartnerId());

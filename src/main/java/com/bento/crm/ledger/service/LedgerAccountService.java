@@ -113,6 +113,10 @@ public class LedgerAccountService {
         if (lineRepository.existsByAccount(orgId, id)) {
             throw new IllegalArgumentException("This account has entries: deactivate it instead");
         }
+        if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM invoice WHERE organization_id = ?"
+                + " AND expense_account_id = ? AND deleted_at IS NULL)", Boolean.class, orgId, id))) {
+            throw new IllegalArgumentException("A supplier bill uses this account: deactivate it instead");
+        }
         account.setDeletedAt(Instant.now());
         accountRepository.save(account);
     }

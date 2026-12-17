@@ -83,6 +83,10 @@ public class Partner extends BaseTenantEntity {
     @Column(columnDefinition = "uuid")
     private UUID supplierGroupId;
 
+    /** The expense account a supplier's bills usually go to. */
+    @Column(name = "expense_account_id")
+    private UUID expenseAccountId;
+
     @Column(columnDefinition = "uuid")
     private UUID businessGroupId;
 

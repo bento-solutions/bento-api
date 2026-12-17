@@ -39,6 +39,10 @@ public class Invoice extends BaseTenantEntity {
     @Column(columnDefinition = "uuid")
     private UUID missionId;
 
+    /** A supplier bill's expense account (class 6); null: the purchase account of its posting groups. */
+    @Column(name = "expense_account_id")
+    private UUID expenseAccountId;
+
     @Column(columnDefinition = "uuid")
     private UUID purchaseOrderId;
 
