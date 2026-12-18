@@ -191,6 +191,7 @@ public class InboundProcessor {
                 d.setStatus(doc.getKind() == InboundDocument.Kind.OTHER
                         ? InboundDocument.Status.FAILED : InboundDocument.Status.NEEDS_REVIEW);
                 d.setReviewReason(refused ? "The AI declined to read this document: enter it by hand"
+                        : e instanceof com.bento.crm.ai.UnreadableDocumentException ? e.getMessage()
                         : "The document could not be read automatically");
                 d.setNextAttemptAt(null);
                 d.setProcessedAt(Instant.now());

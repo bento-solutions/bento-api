@@ -50,12 +50,17 @@ public class PdfStatementReader {
     private final ClaudeClient claude;
     private final AiProperties props;
     private final ObjectMapper mapper;
+    private final TextStatementReader text;
 
+    /** Claude reads PDFs, scans and pictures; without it the server's text model reads PDFs that carry text. */
     public boolean available() {
-        return claude.configured();
+        return claude.configured() || text.available();
     }
 
     public ParsedStatement read(byte[] content, String contentType) {
+        if (!claude.configured()) {
+            return text.read(content, contentType);
+        }
         String data = Base64.getEncoder().encodeToString(content);
         ContentBlockParam file = "application/pdf".equals(contentType)
                 ? ContentBlockParam.ofDocument(DocumentBlockParam.builder().base64Source(data).build())

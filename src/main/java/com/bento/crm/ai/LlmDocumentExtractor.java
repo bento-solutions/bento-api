@@ -48,14 +48,33 @@ public class LlmDocumentExtractor implements DocumentExtractor {
     private final ClaudeClient claude;
     private final AiProperties props;
     private final ObjectMapper mapper;
+    private final TextModel text;
 
+    /** What the text model is told on top of the rules: it has no schema to follow, only this description. */
+    private static final String TEXT_SHAPE = """
+
+            You are given the document's text, laid out as on the page (columns of a table are kept).
+            Answer with one JSON object and nothing else, with exactly these fields, null when not on the document:
+            {"document_type": "vendor_invoice"|"credit_note"|"receipt"|"bank_statement"|"quote"|"other", \
+            "supplier_name", "supplier_ice", "supplier_if", "supplier_email", "supplier_phone", "supplier_address", \
+            "buyer_name", "buyer_ice", "invoice_number", "invoice_date": "YYYY-MM-DD", "due_date": "YYYY-MM-DD", \
+            "currency", "subtotal": number, "tax": number, "total": number, "confidence": number, "notes", \
+            "lines": [{"description", "quantity": number, "unit_price": number, "vat_rate": number, "total": number}]}""";
+
+    private static final int TEXT_MAX_PAGES = 10;
+    private static final int TEXT_MAX_CHARS = 60_000;
+
+    /** Claude reads PDFs, scans and pictures; without it the server's text model reads PDFs that carry text. */
     @Override
     public boolean available() {
-        return claude.configured();
+        return claude.configured() || text.configured();
     }
 
     @Override
     public DocumentExtraction extract(byte[] content, String contentType, String fileName) {
+        if (!claude.configured()) {
+            return extractFromText(content, contentType, fileName);
+        }
         String data = Base64.getEncoder().encodeToString(content);
         ContentBlockParam file = "application/pdf".equals(contentType)
                 ? ContentBlockParam.ofDocument(DocumentBlockParam.builder().base64Source(data).build())
@@ -74,6 +93,32 @@ public class LlmDocumentExtractor implements DocumentExtractor {
                 .reduce("", String::concat).trim();
         try {
             return parse(mapper.readTree(json));
+        } catch (Exception e) {
+            throw new ClaudeClient.AiException("The model did not return the document fields", e);
+        }
+    }
+
+    private DocumentExtraction extractFromText(byte[] content, String contentType, String fileName) {
+        if (FileText.kind(contentType, fileName) != FileText.Kind.PDF) {
+            throw new UnreadableDocumentException("A picture cannot be read automatically here: enter the invoice by hand");
+        }
+        List<String> pages = PdfLayout.pages(content);
+        if (pages.isEmpty() || PdfLayout.looksScanned(pages)) {
+            throw new UnreadableDocumentException("A scan cannot be read automatically here: enter the invoice by hand");
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int p = 0; p < Math.min(pages.size(), TEXT_MAX_PAGES) && sb.length() < TEXT_MAX_CHARS; p++) {
+            if (pages.get(p).isBlank()) continue;
+            sb.append("--- page ").append(p + 1).append(" ---\n").append(pages.get(p)).append("\n\n");
+        }
+        String body = sb.length() > TEXT_MAX_CHARS ? sb.substring(0, TEXT_MAX_CHARS) : sb.toString();
+        TextModel.Answer answer = text.json(SYSTEM + TEXT_SHAPE,
+                "Record the fields of this document as JSON (file name: " + safe(fileName) + ").\n\n" + body);
+        if (answer.cut()) {
+            throw new UnreadableDocumentException("This document is too long to be read automatically: enter the invoice by hand");
+        }
+        try {
+            return parse(mapper.readTree(answer.json().trim()));
         } catch (Exception e) {
             throw new ClaudeClient.AiException("The model did not return the document fields", e);
         }

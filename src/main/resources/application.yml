@@ -226,8 +226,9 @@ app:
   # The deployed frontend, for links people open (shared files).
   frontend-url: ${FRONTEND_URL:${PAYMENTS_PUBLIC_URL:http://localhost:3000}}
   ai:
-    # Claude reads supplier invoices and bank statements and powers the assistant. Empty key:
-    # the AI features stay off and every received invoice waits for a person.
+    # Claude reads supplier invoices and bank statements, scans and pictures included. Empty key:
+    # the voice model below reads the PDFs that carry text (not scans or pictures); with neither
+    # key every received invoice waits for a person.
     anthropic:
       api-key: ${ANTHROPIC_API_KEY:}
       base-url: ${ANTHROPIC_BASE_URL:https://api.anthropic.com}
