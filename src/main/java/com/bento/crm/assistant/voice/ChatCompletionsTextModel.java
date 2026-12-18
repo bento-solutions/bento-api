@@ -24,6 +24,11 @@ public class ChatCompletionsTextModel implements TextModel {
     }
 
     @Override
+    public String modelName() {
+        return props.getModel();
+    }
+
+    @Override
     public Answer json(String system, String user) {
         ObjectNode body = mapper.createObjectNode();
         body.put("model", props.getModel());

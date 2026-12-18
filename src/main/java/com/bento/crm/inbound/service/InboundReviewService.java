@@ -60,6 +60,7 @@ public class InboundReviewService {
     private final InboundDocumentRepository documentRepository;
     private final VendorInvoiceBooker booker;
     private final AiProperties aiProperties;
+    private final com.bento.crm.ai.DocumentExtractor extractor;
     private final JdbcTemplate jdbc;
     private final ObjectMapper objectMapper;
 
@@ -70,7 +71,7 @@ public class InboundReviewService {
         UUID orgId = TenantContext.getCurrentOrganizationId();
         List<InboundDtos.Mailbox> boxes = intake.mailboxes(orgId).stream().map(this::view).toList();
         Boolean wa = jdbc.queryForObject("SELECT whatsapp_documents FROM organization WHERE id = ?", Boolean.class, orgId);
-        return new InboundDtos.Settings(aiProperties.isConfigured(), aiProperties.getDocumentModel(),
+        return new InboundDtos.Settings(extractor.available(), extractor.modelName(),
                 Boolean.TRUE.equals(wa), boxes);
     }
 

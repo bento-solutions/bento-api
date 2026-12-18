@@ -33,6 +33,8 @@ class TextStatementReaderTest {
 
         @Override public boolean configured() { return true; }
 
+        @Override public String modelName() { return "scripted"; }
+
         @Override public Answer json(String system, String user) {
             asked.add(user);
             return script.apply(user);
@@ -137,6 +139,7 @@ class TextStatementReaderTest {
         LlmDocumentExtractor extractor = new LlmDocumentExtractor(new ClaudeClient(props), props, mapper, model);
 
         assertThat(extractor.available()).isTrue();
+        assertThat(extractor.modelName()).isEqualTo("scripted");
         DocumentExtraction e = extractor.extract(pdf, "application/pdf", "facture.pdf");
 
         assertThat(model.asked.get(0)).contains("Direction artistique").contains("facture.pdf");

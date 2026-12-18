@@ -9,6 +9,8 @@ public interface TextModel {
 
     boolean configured();
 
+    String modelName();
+
     /**
      * @param cut the answer stopped at the length limit, so the JSON is incomplete
      */

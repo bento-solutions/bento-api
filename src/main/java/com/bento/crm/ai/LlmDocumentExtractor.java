@@ -71,6 +71,11 @@ public class LlmDocumentExtractor implements DocumentExtractor {
     }
 
     @Override
+    public String modelName() {
+        return claude.configured() ? props.getDocumentModel() : text.configured() ? text.modelName() : null;
+    }
+
+    @Override
     public DocumentExtraction extract(byte[] content, String contentType, String fileName) {
         if (!claude.configured()) {
             return extractFromText(content, contentType, fileName);
