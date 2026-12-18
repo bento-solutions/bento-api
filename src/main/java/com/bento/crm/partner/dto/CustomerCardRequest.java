@@ -29,14 +29,12 @@ public class CustomerCardRequest {
     @JsonProperty("erp_account")
     private String erpAccount;
 
-    @NotBlank
+    /** Required unless the card is saved as a draft (checked in CustomerCardService). */
     private String ice;
 
-    @NotBlank
     @JsonProperty("if_field")
     private String ifField;
 
-    @NotBlank
     private String rc;
 
     @JsonProperty("rc_city")
@@ -65,4 +63,7 @@ public class CustomerCardRequest {
     private String websiteUrl;
 
     private List<Map<String, Object>> personnel;
+
+    /** A prospect's record saved before conversion: only the name is required. */
+    private boolean draft;
 }

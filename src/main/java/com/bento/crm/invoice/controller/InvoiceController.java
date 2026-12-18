@@ -47,6 +47,7 @@ public class InvoiceController {
     private final SupplierBillService supplierBillService;
     private final AgingService agingService;
     private final com.bento.crm.ledger.service.VatDeterminationService vatDetermination;
+    private final com.bento.crm.ledger.service.ExpenseAccountService expenseAccounts;
 
     public InvoiceController(InvoiceService invoiceService,
                              PdfDocumentService pdfDocumentService,
@@ -55,7 +56,8 @@ public class InvoiceController {
                              InvoiceTemplateService invoiceTemplateService,
                              SupplierBillService supplierBillService,
                              AgingService agingService,
-                             com.bento.crm.ledger.service.VatDeterminationService vatDetermination) {
+                             com.bento.crm.ledger.service.VatDeterminationService vatDetermination,
+                             com.bento.crm.ledger.service.ExpenseAccountService expenseAccounts) {
         this.invoiceService = invoiceService;
         this.pdfDocumentService = pdfDocumentService;
         this.partnerRepository = partnerRepository;
@@ -64,12 +66,19 @@ public class InvoiceController {
         this.supplierBillService = supplierBillService;
         this.agingService = agingService;
         this.vatDetermination = vatDetermination;
+        this.expenseAccounts = expenseAccounts;
     }
 
     /** The response with what was paid and credited, the balance due, and the VAT mentions. */
     private InvoiceResponse dto(Invoice invoice, java.util.Map<UUID, java.math.BigDecimal> paid,
-                                java.util.Map<UUID, java.math.BigDecimal> credited, java.util.Map<String, String> mentions) {
+                                java.util.Map<UUID, java.math.BigDecimal> credited, java.util.Map<String, String> mentions,
+                                java.util.Map<UUID, com.bento.crm.ledger.service.ExpenseAccountService.ExpenseAccount> accounts) {
         InvoiceResponse dto = InvoiceResponse.fromEntity(invoice);
+        var account = invoice.getExpenseAccountId() == null ? null : accounts.get(invoice.getExpenseAccountId());
+        if (account != null) {
+            dto.setExpenseAccountCode(account.code());
+            dto.setExpenseAccountName(account.name());
+        }
         java.math.BigDecimal p = paid.getOrDefault(invoice.getId(), java.math.BigDecimal.ZERO);
         java.math.BigDecimal c = credited.getOrDefault(invoice.getId(), java.math.BigDecimal.ZERO);
         dto.setAmountPaid(p);
@@ -85,7 +94,7 @@ public class InvoiceController {
     private InvoiceResponse dto(Invoice invoice) {
         UUID orgId = invoice.getOrganizationId();
         return dto(invoice, agingService.paidByInvoice(orgId), agingService.creditedByInvoice(orgId),
-                vatDetermination.mentions(orgId));
+                vatDetermination.mentions(orgId), expenseAccounts.byId(orgId));
     }
 
     // Advance invoices and credit notes (phase 3)
@@ -184,7 +193,8 @@ public class InvoiceController {
         java.util.Map<UUID, java.math.BigDecimal> paid = agingService.paidByInvoice(orgId);
         java.util.Map<UUID, java.math.BigDecimal> credited = agingService.creditedByInvoice(orgId);
         java.util.Map<String, String> mentions = vatDetermination.mentions(orgId);
-        Page<InvoiceResponse> dtoPage = page.map(invoice -> dto(invoice, paid, credited, mentions));
+        var accounts = expenseAccounts.byId(orgId);
+        Page<InvoiceResponse> dtoPage = page.map(invoice -> dto(invoice, paid, credited, mentions, accounts));
         return ResponseEntity.ok(PageResponse.fromPage(dtoPage));
     }
 
@@ -194,6 +204,39 @@ public class InvoiceController {
     public ResponseEntity<InvoiceResponse> updateInvoice(@PathVariable UUID id, @Valid @RequestBody CreateInvoiceRequest request) {
         Invoice invoice = invoiceService.updateInvoice(id, request);
         return ResponseEntity.ok(dto(invoice));
+    }
+
+    public record ExpenseAccountRequest(UUID accountId, Boolean remember) {
+    }
+
+    @PatchMapping("/{id}/expense-account")
+    @PreAuthorize("hasAuthority('INVOICES_WRITE')")
+    @Operation(summary = "Change a supplier bill's expense account",
+            description = "Reverses the bill's journal entry and posts it again on this account (class 6). "
+                    + "remember=true keeps it for the supplier's next bills; left out, only if the supplier has none yet.")
+    public ResponseEntity<InvoiceResponse> setExpenseAccount(@PathVariable UUID id, @RequestBody ExpenseAccountRequest request) {
+        return ResponseEntity.ok(dto(invoiceService.setExpenseAccount(id, request.accountId(), request.remember())));
+    }
+
+    @GetMapping("/expense-accounts")
+    @PreAuthorize("hasAuthority('INVOICES_READ')")
+    @Operation(summary = "Expense accounts for supplier bills", description = "The active class 6 accounts, by number")
+    public ResponseEntity<java.util.List<com.bento.crm.ledger.service.ExpenseAccountService.ExpenseAccount>> listExpenseAccounts() {
+        return ResponseEntity.ok(expenseAccounts.options(com.bento.crm.common.context.TenantContext.getCurrentOrganizationId()));
+    }
+
+    public record SuggestionRequest(UUID partnerId, String text) {
+    }
+
+    @PostMapping("/expense-accounts/suggest")
+    @PreAuthorize("hasAuthority('INVOICES_READ')")
+    @Operation(summary = "Suggest an expense account for a supplier bill",
+            description = "The supplier's usual account, else the one the text points to; 204 when neither settles it")
+    public ResponseEntity<com.bento.crm.ledger.service.ExpenseAccountService.Suggestion> suggestExpenseAccount(
+            @RequestBody SuggestionRequest request) {
+        return expenseAccounts.suggest(com.bento.crm.common.context.TenantContext.getCurrentOrganizationId(),
+                        request.partnerId(), request.text())
+                .map(ResponseEntity::ok).orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @DeleteMapping("/{id}")

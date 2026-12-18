@@ -76,7 +76,8 @@ class McpBusinessToolsTest extends IntegrationTestBase {
                 "invoices_aging", "invoices_create_customer_invoice", "invoices_create_vendor_bill", "files_attach",
                 "files_list", "tasks_list", "tasks_create", "tasks_update", "payroll_list_employees", "payroll_list_runs",
                 "payroll_compute", "payroll_save_run", "ledger_trial_balance", "ledger_vat_summary", "cash_plan");
-        assertThat(names).noneMatch(n -> n.contains("delete") || n.contains("send_invoice") || n.contains("payment"));
+        // Recording payments was added on request (payments_record_*); nothing deletes or emails an invoice directly.
+        assertThat(names).noneMatch(n -> n.contains("delete") || n.contains("send_invoice"));
     }
 
     @Test
@@ -100,7 +101,7 @@ class McpBusinessToolsTest extends IntegrationTestBase {
 
         String bill = text(call(agent, "invoices_create_vendor_bill", """
                 {"partnerId": "%s", "invoiceNumber": "F-1001", "invoiceDate": "2026-11-15",
-                 "subtotal": 1000, "tax": 200, "total": 1200, "fileId": "%s"}
+                 "subtotal": 1000, "tax": 200, "total": 1200, "fileId": "%s", "expenseAccount": "6125"}
                 """.formatted(vendorId, fileId)));
         String billId = JsonPath.read(bill, "$.id");
         assertThat((String) JsonPath.read(bill, "$.type")).isEqualTo("VENDOR");
@@ -122,6 +123,28 @@ class McpBusinessToolsTest extends IntegrationTestBase {
 
         String unpaid = text(call(agent, "invoices_list", "{\"type\": \"VENDOR\", \"unpaidOnly\": true}"));
         assertThat(unpaid).contains("F-1001");
+    }
+
+    @Test
+    void aBillWithoutAnAccountIsRefusedUntilTheSupplierHasOne() throws Exception {
+        String agent = token(signUpAndLogin(), "[\"partners:write\", \"invoices:read\", \"invoices:write\"]");
+        String args = """
+                {"supplierName": "Jihane Lahlou", "invoiceNumber": "%s", "total": 3000, "subtotal": 3000, "tax": 0,
+                 "lines": [{"description": "Direction artistique", "quantity": 1, "unitPrice": 3000, "vatRatePercent": 0}] %s}
+                """;
+        JsonNode refused = result(call(agent, "invoices_create_vendor_bill", args.formatted("J-1", "")));
+        assertThat(refused.path("isError").asBoolean()).isTrue();
+        assertThat(refused.path("content").path(0).path("text").asText()).contains("6136");
+
+        String booked = text(call(agent, "invoices_create_vendor_bill", args.formatted("J-1", ", \"expenseAccount\": \"6136\"")));
+        assertThat((String) JsonPath.read(booked, "$.expenseAccount")).startsWith("6136");
+        // The supplier keeps it: the next bill needs no account.
+        String next = text(call(agent, "invoices_create_vendor_bill", args.formatted("J-2", "")));
+        assertThat((String) JsonPath.read(next, "$.expenseAccount")).startsWith("6136");
+
+        String moved = text(call(agent, "invoices_set_expense_account",
+                "{\"invoiceId\": \"%s\", \"expenseAccount\": \"6144\"}".formatted((String) JsonPath.read(next, "$.id"))));
+        assertThat((String) JsonPath.read(moved, "$.expenseAccount")).startsWith("6144");
     }
 
     @Test

@@ -59,4 +59,20 @@ public class CustomerCardService {
 
         return customerCardRepository.save(card);
     }
+
+    /**
+     * The screen's save: a full record needs ICE, IF and RC; a draft (a prospect's partial details) needs only the name.
+     * Internal callers that merge partial legal details (the assistant's tools) use saveCard directly.
+     */
+    @Transactional
+    public CustomerCard saveCardFromForm(UUID partnerId, CustomerCardRequest request) {
+        if (!request.isDraft() && (blank(request.getIce()) || blank(request.getIfField()) || blank(request.getRc()))) {
+            throw new IllegalArgumentException("ICE, IF and RC are required to save a customer record");
+        }
+        return saveCard(partnerId, request);
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
 }

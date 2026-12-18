@@ -30,5 +30,5 @@ public final class InboundDtos {
     public record BookRequest(UUID partnerId, String supplierName, String supplierIce, String supplierIf,
                               String supplierEmail, String supplierPhone, String invoiceNumber, LocalDate invoiceDate,
                               LocalDate dueDate, BigDecimal subtotal, BigDecimal tax, BigDecimal total,
-                              List<DocumentExtraction.Line> lines) {}
+                              List<DocumentExtraction.Line> lines, UUID expenseAccountId, Boolean rememberExpenseAccount) {}
 }

@@ -155,7 +155,7 @@ public class InboundProcessor {
                 d.setStatus(InboundDocument.Status.DUPLICATE);
                 d.setReviewReason(reasons(decision.reasons()));
             } else if (decision.book()) {
-                Invoice invoice = booker.book(d.getOrganizationId(), d, VendorInvoiceBooker.Fields.of(e, decision.partnerId()));
+                Invoice invoice = booker.book(d.getOrganizationId(), d, VendorInvoiceBooker.Fields.of(e, decision.partnerId(), decision.expenseAccountId()));
                 d.setStatus(InboundDocument.Status.BOOKED);
                 d.setInvoiceId(invoice.getId());
                 d.setPartnerId(invoice.getPartnerId());
@@ -191,6 +191,7 @@ public class InboundProcessor {
                 d.setStatus(doc.getKind() == InboundDocument.Kind.OTHER
                         ? InboundDocument.Status.FAILED : InboundDocument.Status.NEEDS_REVIEW);
                 d.setReviewReason(refused ? "The AI declined to read this document: enter it by hand"
+                        : e instanceof com.bento.crm.ai.UnreadableDocumentException ? e.getMessage()
                         : "The document could not be read automatically");
                 d.setNextAttemptAt(null);
                 d.setProcessedAt(Instant.now());

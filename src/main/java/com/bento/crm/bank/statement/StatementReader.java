@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.util.Locale;
 
-/** Picks the reader for a statement file: CSV and Excel are read directly, PDF and photos by the AI. */
+/** Picks the reader for a statement file: CSV and Excel are read directly, PDF and photos by the AI (photos and scans only where Claude is set up). */
 @Component
 @RequiredArgsConstructor
 public class StatementReader {

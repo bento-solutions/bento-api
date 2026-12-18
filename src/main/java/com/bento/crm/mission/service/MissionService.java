@@ -49,6 +49,7 @@ public class MissionService {
     private final InvoiceService invoiceService;
     private final ApplicationEventPublisher events;
     private final JdbcTemplate jdbc;
+    private final ProjectLinks projectLinks;
 
     /** Published when a deliverable a client can see is delivered, so the portal can tell them. */
     public record DeliverableDelivered(UUID organizationId, UUID partnerId, UUID missionId, String missionName,
@@ -110,7 +111,9 @@ public class MissionService {
         Mission m = new Mission();
         m.setOrganizationId(org());
         apply(m, r, true);
-        return get(missionRepository.saveAndFlush(m).getId());
+        m = missionRepository.saveAndFlush(m);
+        projectLinks.ensureCostCenter(m.getOrganizationId(), m.getId(), m.getName());
+        return get(m.getId());
     }
 
     @Transactional
@@ -118,6 +121,9 @@ public class MissionService {
         Mission m = mission(id);
         apply(m, r, false);
         missionRepository.saveAndFlush(m);
+        jdbc.update("UPDATE ledger_cost_center SET name = LEFT(?, 160), updated_at = now() WHERE organization_id = ? AND mission_id = ?"
+                + " AND code LIKE 'PRJ-%' AND deleted_at IS NULL", m.getName(), m.getOrganizationId(), id);
+        projectLinks.ensureCostCenter(m.getOrganizationId(), id, m.getName());
         return get(id);
     }
 
@@ -129,10 +135,18 @@ public class MissionService {
         if (billed != null && billed > 0) {
             throw new IllegalStateException("Costs of this mission were invoiced: cancel it instead");
         }
+        Long invoices = jdbc.queryForObject("SELECT count(*) FROM invoice WHERE organization_id = ? AND mission_id = ?"
+                + " AND deleted_at IS NULL", Long.class, m.getOrganizationId(), id);
+        if (invoices != null && invoices > 0) {
+            throw new IllegalStateException("This project has invoices: cancel it instead");
+        }
         m.setDeletedAt(Instant.now());
         missionRepository.save(m);
         jdbc.update("UPDATE mission_deliverable SET deleted_at = now() WHERE mission_id = ? AND deleted_at IS NULL", id);
         jdbc.update("UPDATE disbursement SET mission_id = NULL WHERE mission_id = ?", id);
+        jdbc.update("UPDATE ledger_cost_center SET is_active = FALSE, updated_at = now() WHERE mission_id = ? AND deleted_at IS NULL", id);
+        jdbc.update("UPDATE task SET mission_id = NULL WHERE mission_id = ?", id);
+        jdbc.update("UPDATE ticket SET mission_id = NULL WHERE mission_id = ?", id);
     }
 
     private void apply(Mission m, MissionDtos.MissionRequest r, boolean create) {
@@ -166,6 +180,10 @@ public class MissionService {
             List<UUID> partners = jdbc.queryForList("SELECT partner_id FROM deal WHERE organization_id = ? AND id = ?"
                     + " AND deleted_at IS NULL", UUID.class, org(), r.dealId());
             if (partners.isEmpty()) throw new ResourceNotFoundException("Deal not found");
+            Long taken = jdbc.queryForObject("SELECT count(*) FROM mission WHERE organization_id = ? AND deal_id = ?"
+                    + " AND deleted_at IS NULL AND id <> COALESCE(CAST(? AS uuid), gen_random_uuid())", Long.class,
+                    org(), r.dealId(), m.getId());
+            if (taken != null && taken > 0) throw new IllegalArgumentException("This deal already has a project");
             m.setDealId(r.dealId());
         }
     }

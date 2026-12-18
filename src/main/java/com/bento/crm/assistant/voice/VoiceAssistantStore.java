@@ -69,6 +69,37 @@ public class VoiceAssistantStore {
                 usage.cachedInputTokens(), usage.outputTokens(), usage.costUsd());
     }
 
+    // ── Conversations ──
+
+    public record SavedConversation(UUID id, UUID organizationId, UUID userId, String messages, String state, Instant lastUsed) {
+    }
+
+    public void saveConversation(SavedConversation c) {
+        jdbc.update("""
+                INSERT INTO voice_assistant_conversation (id, organization_id, user_id, messages, state, last_used)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO UPDATE SET messages = EXCLUDED.messages, state = EXCLUDED.state, last_used = EXCLUDED.last_used
+                """, c.id(), c.organizationId(), c.userId(), c.messages(), c.state(), Timestamp.from(c.lastUsed()));
+    }
+
+    /** A conversation by id, only for its own user in the same organization. */
+    public SavedConversation loadConversation(UUID id, UUID orgId, UUID userId) {
+        List<SavedConversation> rows = jdbc.query(
+                "SELECT id, organization_id, user_id, messages, state, last_used FROM voice_assistant_conversation"
+                        + " WHERE id = ? AND organization_id = ? AND user_id = ?",
+                (rs, i) -> new SavedConversation(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                        rs.getString(4), rs.getString(5), rs.getTimestamp(6).toInstant()), id, orgId, userId);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public void deleteConversation(UUID id) {
+        jdbc.update("DELETE FROM voice_assistant_conversation WHERE id = ?", id);
+    }
+
+    public void deleteConversationsIdleSince(Instant before) {
+        jdbc.update("DELETE FROM voice_assistant_conversation WHERE last_used < ?", Timestamp.from(before));
+    }
+
     /** Spent this month (UTC), in US dollars. */
     public BigDecimal spentThisMonth(UUID orgId) {
         BigDecimal spent = jdbc.queryForObject(

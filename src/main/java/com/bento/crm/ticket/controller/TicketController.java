@@ -64,8 +64,10 @@ public class TicketController {
             @RequestParam(required = false) UUID relatedEntityId,
             @Parameter(description = "Only tickets assigned to this user id, or 'none' for unassigned tickets")
             @RequestParam(required = false) String assignedToUserId,
+            @Parameter(description = "Only tickets of this project")
+            @RequestParam(required = false) UUID missionId,
             Pageable pageable) {
-        Page<Ticket> page = ticketService.listTickets(relatedEntityType, relatedEntityId, assignedToUserId, pageable);
+        Page<Ticket> page = ticketService.listTickets(relatedEntityType, relatedEntityId, assignedToUserId, missionId, pageable);
         List<UUID> ids = page.getContent().stream().map(Ticket::getId).toList();
         Map<UUID, TaskProgress> progress = ticketService.taskProgressFor(ids);
         Page<TicketResponse> dtoPage = page.map(t ->

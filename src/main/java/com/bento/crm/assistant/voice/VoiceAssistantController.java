@@ -58,7 +58,8 @@ public class VoiceAssistantController {
 
     @PostMapping(value = "/ask", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @PreAuthorize("isAuthenticated()")
-    public SseEmitter ask(@RequestBody VoiceAssistantService.AskRequest request) {
+    public SseEmitter ask(@RequestBody VoiceAssistantService.AskRequest request, jakarta.servlet.http.HttpServletResponse response) {
+        unbuffered(response);
         return assistant.ask(caller(), request);
     }
 
@@ -72,7 +73,8 @@ public class VoiceAssistantController {
 
     @PostMapping(value = "/confirm", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @PreAuthorize("isAuthenticated()")
-    public SseEmitter confirm(@RequestBody ConversationRequest request) {
+    public SseEmitter confirm(@RequestBody ConversationRequest request, jakarta.servlet.http.HttpServletResponse response) {
+        unbuffered(response);
         return assistant.confirm(caller(), request.conversationId());
     }
 
@@ -123,6 +125,12 @@ public class VoiceAssistantController {
         boolean enabled = request.enabled() == null ? current.enabled() : request.enabled();
         store.save(org, new VoiceAssistantStore.Settings(enabled, budget, users), CurrentUser.idOrNull());
         return settings();
+    }
+
+    /** Events must reach the browser as they are sent: a proxy in front is told not to hold them back. */
+    private static void unbuffered(jakarta.servlet.http.HttpServletResponse response) {
+        response.setHeader("X-Accel-Buffering", "no");
+        response.setHeader("Cache-Control", "no-cache, no-transform");
     }
 
     private static VoiceAssistantService.Caller caller() {

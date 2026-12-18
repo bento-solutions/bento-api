@@ -31,9 +31,11 @@ public class InvoiceService {
     private final InvoiceMailer invoiceMailer;
     private final org.springframework.context.ApplicationEventPublisher eventPublisher;
     private final com.bento.crm.ledger.service.LedgerAutoPostingService ledger;
+    private final com.bento.crm.ledger.service.ExpenseAccountService expenseAccounts;
     private final com.bento.crm.ledger.service.VatDeterminationService vatDetermination;
     private final com.bento.crm.payment.service.PaymentService paymentService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+    private final com.bento.crm.mission.service.ProjectLinks projectLinks;
 
     /** Moroccan standard VAT, applied when the client sends lines but no tax breakdown. */
     static final BigDecimal DEFAULT_VAT_RATE = new BigDecimal("0.20");
@@ -56,6 +58,11 @@ public class InvoiceService {
         }
         invoice.setKind(kind);
         applyRequest(invoice, request);
+        if (invoice.getType() == Invoice.InvoiceType.VENDOR && kind == Invoice.Kind.INVOICE
+                && invoice.getExpenseAccountId() == null) {
+            expenseAccounts.supplierAccount(organizationId, invoice.getPartnerId())
+                    .ifPresent(a -> invoice.setExpenseAccountId(a.id()));
+        }
         Invoice saved = invoiceRepository.save(invoice);
         ledger.invoice(saved);
         return issued(saved);
@@ -506,10 +513,18 @@ public class InvoiceService {
     }
 
     private void applyRequestFields(Invoice invoice, CreateInvoiceRequest request) {
+        if (request.getType() == Invoice.InvoiceType.CUSTOMER && request.getPartnerId() != null
+                && !request.getPartnerId().equals(invoice.getPartnerId())) {
+            requireCustomer(invoice.getOrganizationId(), request.getPartnerId());
+        }
         invoice.setType(request.getType());
         invoice.setPartnerId(request.getPartnerId());
         invoice.setDealId(request.getDealId());
+        // The invoice's project: the one chosen, else the one it had, else its deal's.
+        invoice.setMissionId(projectLinks.resolve(invoice.getOrganizationId(), request.isMissionIdPresent(),
+                request.getMissionId(), invoice.getMissionId(), request.getDealId(), null));
         invoice.setPurchaseOrderId(request.getPurchaseOrderId());
+        applyExpenseAccount(invoice, request.getExpenseAccountId(), request.getRememberExpenseAccount());
         invoice.setStatus(request.getStatus());
         // A save that leaves the number out keeps the one the invoice has.
         if (request.getInvoiceNumber() != null && !request.getInvoiceNumber().isBlank()) {
@@ -539,6 +554,55 @@ public class InvoiceService {
             setFixed(invoice, request.getFixedCharge(), request.getFixedFrequency(), request.getFixedUntil(),
                     request.getFixedCategory());
         }
+    }
+
+    /** Sets a supplier bill's expense account (null keeps the one it has); a customer invoice has none. */
+    private void applyExpenseAccount(Invoice invoice, UUID accountId, Boolean remember) {
+        if (invoice.getType() != Invoice.InvoiceType.VENDOR) {
+            invoice.setExpenseAccountId(null);
+            return;
+        }
+        if (accountId == null) return;
+        if (!accountId.equals(invoice.getExpenseAccountId())) {
+            expenseAccounts.require(invoice.getOrganizationId(), accountId);
+            invoice.setExpenseAccountId(accountId);
+        }
+        if (!Boolean.FALSE.equals(remember)) {
+            expenseAccounts.remember(invoice.getOrganizationId(), invoice.getPartnerId(), accountId,
+                    Boolean.TRUE.equals(remember));
+        }
+    }
+
+    /**
+     * Moves a supplier bill to another expense account, whatever its status: its entry is reversed
+     * and posted again, and so are its credit notes', which must mirror it.
+     */
+    @Transactional
+    public Invoice setExpenseAccount(UUID id, UUID accountId, Boolean remember) {
+        Invoice bill = getInvoice(id);
+        if (bill.getType() != Invoice.InvoiceType.VENDOR || bill.getKind() == Invoice.Kind.ADVANCE) {
+            throw new IllegalArgumentException("Only a supplier bill has an expense account");
+        }
+        if (bill.getKind() == Invoice.Kind.CREDIT_NOTE) {
+            throw new IllegalArgumentException("Change the account on the bill this credit note corrects");
+        }
+        if (accountId == null) {
+            throw new IllegalArgumentException("Choose the expense account");
+        }
+        if (!ledger.usesBillAccount(bill)) {
+            throw new IllegalArgumentException("The lines of this bill take their account from their product,"
+                    + " product group or fixed asset");
+        }
+        applyExpenseAccount(bill, accountId, remember);
+        Invoice saved = invoiceRepository.saveAndFlush(bill);
+        ledger.invoice(saved);
+        for (UUID creditNote : jdbc.queryForList("SELECT id FROM invoice WHERE organization_id = ? AND credited_invoice_id = ?"
+                + " AND deleted_at IS NULL", UUID.class, bill.getOrganizationId(), bill.getId())) {
+            Invoice cn = getInvoice(creditNote);
+            cn.setExpenseAccountId(accountId);
+            ledger.invoice(invoiceRepository.saveAndFlush(cn));
+        }
+        return saved;
     }
 
     /**
@@ -690,6 +754,7 @@ public class InvoiceService {
             if (sourceAmount == null) sourceAmount = (BigDecimal) rows.get(0).get("amount");
         }
         Invoice.InvoiceType type = r.type() == null ? Invoice.InvoiceType.CUSTOMER : r.type();
+        if (type == Invoice.InvoiceType.CUSTOMER) requireCustomer(orgId, r.partnerId());
 
         var setup = vatDetermination.determine(orgId, r.partnerId(), null, null);
         String vatCode = r.vatCode();
@@ -777,7 +842,9 @@ public class InvoiceService {
         cn.setType(original.getType());
         cn.setKind(Invoice.Kind.CREDIT_NOTE);
         cn.setPartnerId(original.getPartnerId());
+        cn.setExpenseAccountId(original.getExpenseAccountId());
         cn.setDealId(original.getDealId());
+        cn.setMissionId(original.getMissionId());
         cn.setSourceProposalId(original.getSourceProposalId());
         cn.setCreditedInvoiceId(original.getId());
         cn.setCreditReason(r.reason().trim());
@@ -820,5 +887,22 @@ public class InvoiceService {
         ledger.invoice(saved);
         paymentService.refreshInvoiceStatus(orgId, original.getId());
         return saved;
+    }
+
+    /**
+     * Only customers are invoiced: a lead or prospect is converted (with its ICE, IF and RC) first.
+     * Checked on every customer invoice, advance and recurring template, whoever creates it.
+     */
+    public void requireCustomer(UUID organizationId, UUID partnerId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("SELECT name, type FROM partner"
+                + " WHERE organization_id = ? AND id = ? AND deleted_at IS NULL", organizationId, partnerId);
+        if (rows.isEmpty()) {
+            throw new IllegalArgumentException("Unknown partner");
+        }
+        String type = String.valueOf(rows.get(0).get("type"));
+        if (!"CUSTOMER".equalsIgnoreCase(type)) {
+            throw new IllegalArgumentException(rows.get(0).get("name") + " is a " + type.toLowerCase(java.util.Locale.ROOT)
+                    + ", not a customer: convert it to a customer before invoicing it");
+        }
     }
 }

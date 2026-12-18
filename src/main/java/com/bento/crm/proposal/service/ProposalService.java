@@ -2,6 +2,7 @@ package com.bento.crm.proposal.service;
 
 import com.bento.crm.common.context.TenantContext;
 import com.bento.crm.common.exception.ResourceNotFoundException;
+import com.bento.crm.common.service.BusinessNumberService;
 import com.bento.crm.proposal.dto.CreateProposalRequest;
 import com.bento.crm.proposal.model.Proposal;
 import com.bento.crm.proposal.repository.ProposalRepository;
@@ -17,13 +18,28 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ProposalService {
 
+    /** Devis numbers read DEV-2026-0001, beside the invoices' FAC-2026-0001. */
+    static final String NUMBER_PREFIX = "DEV";
+
     private final ProposalRepository proposalRepository;
+    private final BusinessNumberService businessNumberService;
 
     @Transactional
     public Proposal createProposal(CreateProposalRequest request) {
         Proposal proposal = new Proposal();
         applyRequest(proposal, request);
         proposal.setOrganizationId(TenantContext.getCurrentOrganizationId());
+        proposal.setProposalNumber(businessNumberService.next(proposal.getOrganizationId(), NUMBER_PREFIX));
+        return proposalRepository.save(proposal);
+    }
+
+    /** A devis created before numbering existed gets its number the first time it is printed. */
+    @Transactional
+    public Proposal ensureNumber(Proposal proposal) {
+        if (proposal.getProposalNumber() != null && !proposal.getProposalNumber().isBlank()) {
+            return proposal;
+        }
+        proposal.setProposalNumber(businessNumberService.next(proposal.getOrganizationId(), NUMBER_PREFIX));
         return proposalRepository.save(proposal);
     }
 
@@ -60,6 +76,8 @@ public class ProposalService {
         proposal.setConfirmationNote(request.getConfirmationNote());
         proposal.setConfirmedAt(request.getConfirmedAt());
         proposal.setSentAt(request.getSentAt());
+        proposal.setIntroduction(request.getIntroduction());
+        proposal.setLines(request.getLines());
     }
 
     @Transactional

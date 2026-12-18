@@ -1,4 +1,4 @@
-package com.bento.crm.assistant.voice;
+package com.bento.crm.ai;
 
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
@@ -16,25 +16,26 @@ import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * The text of a file attached in the chat box, for the model to read: a PDF's text layer, an Excel
- * workbook's cells, a CSV or text file as it is. Pictures and scanned PDFs have no text here.
+ * The text a file carries by itself, without a model: a PDF's text layer, an Excel workbook's
+ * cells, a CSV or text file as it is. Pictures and scanned PDFs have none here; {@link DocumentReader}
+ * has a model transcribe those.
  */
-final class AttachmentText {
+public final class FileText {
 
-    private AttachmentText() {}
+    private FileText() {}
 
-    /** At most this much of one file goes to the model. */
-    static final int MAX_CHARS = 15_000;
-    private static final int MAX_PAGES = 30;
-    private static final int MAX_ROWS = 2_000;
+    /** At most this much of one file is read: enough for a long contract, not a whole archive. */
+    public static final int MAX_CHARS = 300_000;
+    private static final int MAX_PAGES = 300;
+    private static final int MAX_ROWS = 20_000;
 
-    enum Kind { PDF, SHEET, TEXT, PICTURE, OTHER }
+    public enum Kind { PDF, SHEET, TEXT, PICTURE, OTHER }
 
-    record Read(Kind kind, String text, int pages, boolean cut) {
-        boolean hasText() { return text != null && !text.isBlank(); }
+    public record Read(Kind kind, String text, int pages, boolean cut) {
+        public boolean hasText() { return text != null && !text.isBlank(); }
     }
 
-    static Kind kind(String contentType, String fileName) {
+    public static Kind kind(String contentType, String fileName) {
         String t = contentType == null ? "" : contentType.toLowerCase(Locale.ROOT);
         String n = fileName == null ? "" : fileName.toLowerCase(Locale.ROOT);
         if (t.equals("application/pdf") || n.endsWith(".pdf")) return Kind.PDF;
@@ -44,7 +45,7 @@ final class AttachmentText {
         return Kind.OTHER;
     }
 
-    static Read read(byte[] content, String contentType, String fileName) {
+    public static Read read(byte[] content, String contentType, String fileName) {
         Kind kind = kind(contentType, fileName);
         try {
             return switch (kind) {
@@ -54,9 +55,14 @@ final class AttachmentText {
                 case PICTURE, OTHER -> new Read(kind, null, 0, false);
             };
         } catch (Exception | LinkageError e) {
-            // A damaged or protected file: the model is told it could not be read.
+            // A damaged or protected file: the caller is told it could not be read.
             return new Read(kind, null, 0, false);
         }
+    }
+
+    /** A PDF whose pages carry (almost) no text is a scan: its words are in the picture of each page. */
+    public static boolean looksScanned(Read read) {
+        return read.kind() == Kind.PDF && (!read.hasText() || read.text().length() < 25L * Math.max(1, read.pages()));
     }
 
     private static Read pdf(byte[] content) throws Exception {
@@ -66,8 +72,10 @@ final class AttachmentText {
             PdfTextExtractor extractor = new PdfTextExtractor(reader);
             StringBuilder sb = new StringBuilder();
             for (int p = 1; p <= Math.min(pages, MAX_PAGES) && sb.length() < MAX_CHARS; p++) {
+                String text = extractor.getTextFromPage(p);
+                if (text == null || text.isBlank()) continue;
                 if (pages > 1) sb.append("--- page ").append(p).append(" ---\n");
-                sb.append(extractor.getTextFromPage(p)).append('\n');
+                sb.append(text).append('\n');
             }
             return cut(Kind.PDF, sb.toString(), pages);
         } finally {
@@ -106,8 +114,8 @@ final class AttachmentText {
         }
     }
 
-    private static Read cut(Kind kind, String text, int pages) {
-        String t = text == null ? "" : text.replace("\r", "").replaceAll("[ \\t]+\n", "\n").replaceAll("\n{3,}", "\n\n").strip();
+    static Read cut(Kind kind, String text, int pages) {
+        String t = text == null ? "" : text.replace("\r", "").replace("\u0000", "").replaceAll("[ \\t]+\n", "\n").replaceAll("\n{3,}", "\n\n").strip();
         boolean cut = t.length() > MAX_CHARS;
         return new Read(kind, cut ? t.substring(0, MAX_CHARS) : t, pages, cut);
     }

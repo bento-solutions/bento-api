@@ -70,6 +70,7 @@ public class BentoBusinessTools {
     private final InvoiceService invoiceService;
     private final AgingService agingService;
     private final VendorInvoiceBooker booker;
+    private final com.bento.crm.ledger.service.ExpenseAccountService expenseAccounts;
     private final StoredFileRepository fileRepository;
     private final DriveService driveService;
     private final TaskService taskService;
@@ -83,8 +84,10 @@ public class BentoBusinessTools {
     // --- Partners and vendors ------------------------------------------------------------------
 
     @McpTool(name = "crm_create_partner",
-            description = "Create a contact: a customer, lead or vendor (supplier). Search first with crm_search_partners "
-                    + "so you do not create a duplicate. Returns the new partner.",
+            description = "Create a contact: a customer, lead or vendor (supplier), with everything known about it. "
+                    + "Search first with crm_search_partners so you do not create a duplicate. Its legal identifiers "
+                    + "(ICE, IF, RC) and address go in crm_save_customer_card, its people in crm_add_contact. "
+                    + "Returns the new partner.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
     public BentoMcpTools.PartnerSummary createPartner(
             McpTransportContext context,
@@ -95,8 +98,20 @@ public class BentoBusinessTools {
             @McpToolParam(required = false, description = "Phone, international format if known") String phone,
             @McpToolParam(required = false, description = "City") String city,
             @McpToolParam(required = false, description = "Country (default Morocco)") String country,
-            @McpToolParam(required = false, description = "Notes") String notes) {
+            @McpToolParam(required = false, description = "Notes") String notes,
+            @McpToolParam(required = false, description = "Pipeline stage: NEW, CONTACTED, ATTEMPTED_CONTACT, MEETING_SCHEDULED, QUALIFIED, PROPOSAL_SENT, CONFIRMED, CUSTOMER, LOST or DISQUALIFIED") String stage,
+            @McpToolParam(required = false, description = "Where the contact came from: WEBSITE, TRADE_SHOW, LINKEDIN, CAMPAIGN, REFERRAL, COLD_CALL, INBOUND or OTHER") String source,
+            @McpToolParam(required = false, description = "COLD, WARM or HOT") String temperature,
+            @McpToolParam(required = false, description = "LOW, MEDIUM or HIGH") String priority,
+            @McpToolParam(required = false, description = "Score, 0-100") Integer score,
+            @McpToolParam(required = false, description = "User id of the person in charge") String assignedToUserId,
+            @McpToolParam(required = false, description = "Expected deal value in MAD") BigDecimal estimatedDealValue,
+            @McpToolParam(required = false, description = "Chance of closing, 0-100") Integer probability,
+            @McpToolParam(required = false, description = "Expected closing date, YYYY-MM-DD") String expectedCloseDate,
+            @McpToolParam(required = false, description = "Comments (what the team says about the contact)") String comments) {
         ApiTokenPrincipal caller = McpCaller.require(context, "partners:write");
+        LocalDate closing = date(expectedCloseDate, "expectedCloseDate");
+        UUID assignee = assignedToUserId == null || assignedToUserId.isBlank() ? null : uuid(assignedToUserId, "assignedToUserId");
         return runner.write(caller, () -> {
             CreatePartnerRequest r = new CreatePartnerRequest();
             r.setType(upper(type, "type"));
@@ -107,13 +122,23 @@ public class BentoBusinessTools {
             r.setCity(blankToNull(city));
             r.setCountry(country == null || country.isBlank() ? "Morocco" : country.strip());
             r.setNotes(blankToNull(notes));
-            r.setSource("OTHER");
+            r.setSource(source == null || source.isBlank() ? "OTHER" : upper(source, "source"));
+            if (stage != null && !stage.isBlank()) r.setStage(upper(stage, "stage"));
+            if (temperature != null && !temperature.isBlank()) r.setTemperature(upper(temperature, "temperature"));
+            if (priority != null && !priority.isBlank()) r.setPriority(upper(priority, "priority"));
+            r.setScore(score);
+            if (assignee != null) r.setAssignedToUserId(assignee.toString());
+            r.setEstimatedDealValue(estimatedDealValue);
+            r.setProbability(probability);
+            r.setExpectedCloseDate(closing);
+            r.setComments(blankToNull(comments));
             return BentoMcpTools.PartnerSummary.of(partnerService.createPartner(r));
         }, "PARTNERS_CREATE");
     }
 
     @McpTool(name = "crm_update_partner",
-            description = "Change a contact's name, company, email, phone, city, country or notes. Only the fields you "
+            description = "Change a contact's name, company, email, phone, city, country, notes, pipeline stage, source, "
+                    + "temperature, priority, score, person in charge, expected deal or comments. Only the fields you "
                     + "pass change; the others keep their value.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = true,
                     openWorldHint = false))
@@ -126,9 +151,21 @@ public class BentoBusinessTools {
             @McpToolParam(required = false, description = "New phone") String phone,
             @McpToolParam(required = false, description = "New city") String city,
             @McpToolParam(required = false, description = "New country") String country,
-            @McpToolParam(required = false, description = "New notes (replaces the old notes)") String notes) {
+            @McpToolParam(required = false, description = "New notes (replaces the old notes)") String notes,
+            @McpToolParam(required = false, description = "Pipeline stage: NEW, CONTACTED, ATTEMPTED_CONTACT, MEETING_SCHEDULED, QUALIFIED, PROPOSAL_SENT, CONFIRMED, CUSTOMER, LOST or DISQUALIFIED") String stage,
+            @McpToolParam(required = false, description = "Where the contact came from: WEBSITE, TRADE_SHOW, LINKEDIN, CAMPAIGN, REFERRAL, COLD_CALL, INBOUND or OTHER") String source,
+            @McpToolParam(required = false, description = "COLD, WARM or HOT") String temperature,
+            @McpToolParam(required = false, description = "LOW, MEDIUM or HIGH") String priority,
+            @McpToolParam(required = false, description = "Score, 0-100") Integer score,
+            @McpToolParam(required = false, description = "User id of the person in charge") String assignedToUserId,
+            @McpToolParam(required = false, description = "Expected deal value in MAD") BigDecimal estimatedDealValue,
+            @McpToolParam(required = false, description = "Chance of closing, 0-100") Integer probability,
+            @McpToolParam(required = false, description = "Expected closing date, YYYY-MM-DD") String expectedCloseDate,
+            @McpToolParam(required = false, description = "Comments (what the team says about the contact)") String comments) {
         ApiTokenPrincipal caller = McpCaller.require(context, "partners:write");
         UUID id = uuid(partnerId, "partnerId");
+        LocalDate closing = date(expectedCloseDate, "expectedCloseDate");
+        UUID assignee = assignedToUserId == null || assignedToUserId.isBlank() ? null : uuid(assignedToUserId, "assignedToUserId");
         return runner.write(caller, () -> {
             Partner p = partnerService.getPartner(id);
             CreatePartnerRequest r = requestFrom(p);
@@ -139,6 +176,16 @@ public class BentoBusinessTools {
             if (city != null) r.setCity(blankToNull(city));
             if (country != null) r.setCountry(blankToNull(country));
             if (notes != null) r.setNotes(blankToNull(notes));
+            if (stage != null && !stage.isBlank()) r.setStage(upper(stage, "stage"));
+            if (source != null && !source.isBlank()) r.setSource(upper(source, "source"));
+            if (temperature != null && !temperature.isBlank()) r.setTemperature(upper(temperature, "temperature"));
+            if (priority != null && !priority.isBlank()) r.setPriority(upper(priority, "priority"));
+            if (score != null) r.setScore(score);
+            if (assignee != null) r.setAssignedToUserId(assignee.toString());
+            if (estimatedDealValue != null) r.setEstimatedDealValue(estimatedDealValue);
+            if (probability != null) r.setProbability(probability);
+            if (closing != null) r.setExpectedCloseDate(closing);
+            if (comments != null) r.setComments(blankToNull(comments));
             return BentoMcpTools.PartnerSummary.of(partnerService.updatePartner(id, r));
         }, "PARTNERS_WRITE");
     }
@@ -147,7 +194,8 @@ public class BentoBusinessTools {
 
     public record InvoiceSummary(UUID id, String number, String type, String kind, String status, UUID partnerId,
                                  String partnerName, LocalDate invoiceDate, LocalDate dueDate, BigDecimal subtotal,
-                                 BigDecimal tax, BigDecimal total, BigDecimal balanceDue, boolean overdue) {
+                                 BigDecimal tax, BigDecimal total, BigDecimal balanceDue, boolean overdue,
+                                 String expenseAccount) {
     }
 
     public record InvoiceDetail(InvoiceSummary invoice, List<Map<String, Object>> lines, List<FileSummary> files) {
@@ -268,7 +316,9 @@ public class BentoBusinessTools {
                     + "Read the bill only from a document the person attached in the conversation, never from files on "
                     + "their computer, and never upload files yourself: after booking, tell the person the bill's number "
                     + "and supplier so they attach the original in Bento. Pass fileId only for a file the person already "
-                    + "uploaded to Bento. Show the person the supplier, number, date and HT/TVA/TTC and get their yes "
+                    + "uploaded to Bento. Give expenseAccount, the class 6 account that fits what was bought; leave it out "
+                    + "only to use the supplier's usual account. Show the person the supplier, number, date, "
+                    + "HT/TVA/TTC and the expense account and get their yes "
                     + "before calling.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
     public InvoiceSummary createVendorBill(
@@ -286,7 +336,8 @@ public class BentoBusinessTools {
             @McpToolParam(description = "Total including VAT (TTC)") BigDecimal total,
             @McpToolParam(required = false, description = "Lines, if you read them: description, quantity, unitPrice, vatRatePercent")
             List<LineInput> lines,
-            @McpToolParam(required = false, description = "Id of an original the person already uploaded to Bento") String fileId) {
+            @McpToolParam(required = false, description = "Id of an original the person already uploaded to Bento") String fileId,
+            @McpToolParam(required = false, description = EXPENSE_ACCOUNTS) String expenseAccount) {
         ApiTokenPrincipal caller = McpCaller.require(context, "invoices:write");
         if (invoiceNumber == null || invoiceNumber.isBlank()) {
             throw new McpCaller.McpToolException("The supplier's bill number is required");
@@ -314,7 +365,8 @@ public class BentoBusinessTools {
             }
             VendorInvoiceBooker.Fields f = new VendorInvoiceBooker.Fields(partner, blankToNull(supplierName),
                     blankToNull(supplierIce), blankToNull(supplierIf), blankToNull(supplierEmail), null,
-                    invoiceNumber.strip(), date, due, subtotal, tax, total, extractionLines(lines));
+                    invoiceNumber.strip(), date, due, subtotal, tax, total, extractionLines(lines),
+                    billAccount(caller.organizationId(), partner, supplierIce, supplierName, lines, expenseAccount), null);
             Invoice bill = booker.book(caller.organizationId(), file, f);
             if (file != null) {
                 fileRepository.findByOrganizationIdAndId(caller.organizationId(), file).ifPresent(sf -> {
@@ -325,6 +377,50 @@ public class BentoBusinessTools {
             }
             return summary(bill, Map.of(), Map.of());
         }, "INVOICES_CREATE");
+    }
+
+    private static final String EXPENSE_ACCOUNTS = "Expense account number (class 6): 6125 supplies, energy, software; "
+            + "6126 subcontracted work and studies; 6131 rent; 6136 fees (lawyer, accountant, consultant, designer, "
+            + "freelancer); 6142 transport; 6143 travel and meals; 6144 advertising; 6145 phone, internet, post; "
+            + "6147 bank fees; or another class 6 account of the chart";
+
+    /** The account given, else the supplier's usual one; without either the bill is refused, never guessed. */
+    private UUID billAccount(UUID orgId, UUID partnerId, String ice, String name, List<LineInput> lines, String code) {
+        if (code != null && !code.isBlank()) {
+            return expenseAccounts.requireCode(orgId, code).id();
+        }
+        UUID supplier = partnerId != null ? partnerId : booker.matchSupplier(orgId, ice, name).orElse(null);
+        var suggestion = expenseAccounts.suggest(orgId, supplier, VendorInvoiceBooker.text(extractionLines(lines)));
+        if (suggestion.isPresent() && suggestion.get().source().equals("SUPPLIER")) {
+            return suggestion.get().id();
+        }
+        throw new McpCaller.McpToolException("This supplier has no usual expense account yet: give expenseAccount"
+                + suggestion.map(s -> " (Bento suggests " + s.code() + " " + s.name() + ")").orElse("")
+                + " and show it to the person with the rest of the bill");
+    }
+
+    @McpTool(name = "invoices_set_expense_account",
+            description = "Move a vendor bill already booked to another expense account (class 6). Its journal entry is "
+                    + "reversed and posted again; amounts, VAT and payments do not change. Do not also post a correcting "
+                    + "entry for it. Show the person the bill, its current account and the new one and get their yes "
+                    + "before calling.",
+            annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, idempotentHint = true,
+                    openWorldHint = false))
+    public InvoiceSummary setExpenseAccount(
+            McpTransportContext context,
+            @McpToolParam(description = "Vendor bill id") String invoiceId,
+            @McpToolParam(description = EXPENSE_ACCOUNTS) String expenseAccount,
+            @McpToolParam(required = false, description = "true: use it for this supplier's next bills too "
+                    + "(left out: only if the supplier has no usual account yet)") Boolean remember) {
+        ApiTokenPrincipal caller = McpCaller.require(context, "invoices:write");
+        UUID id = uuid(invoiceId, "invoiceId");
+        if (expenseAccount == null || expenseAccount.isBlank()) {
+            throw new McpCaller.McpToolException("expenseAccount is required");
+        }
+        return runner.write(caller, () -> summary(invoiceService.setExpenseAccount(id,
+                        expenseAccounts.requireCode(caller.organizationId(), expenseAccount).id(), remember),
+                agingService.paidByInvoice(caller.organizationId()), agingService.creditedByInvoice(caller.organizationId())),
+                "INVOICES_WRITE");
     }
 
     @McpTool(name = "files_attach",
@@ -577,7 +673,7 @@ public class BentoBusinessTools {
 
     // --- helpers -------------------------------------------------------------------------------
 
-    private static InvoiceSummary summary(Invoice i, Map<UUID, BigDecimal> paid, Map<UUID, BigDecimal> credited) {
+    private InvoiceSummary summary(Invoice i, Map<UUID, BigDecimal> paid, Map<UUID, BigDecimal> credited) {
         BigDecimal total = i.getTotal() == null ? BigDecimal.ZERO : i.getTotal();
         BigDecimal p = paid.getOrDefault(i.getId(), BigDecimal.ZERO);
         BigDecimal c = credited.getOrDefault(i.getId(), BigDecimal.ZERO);
@@ -587,7 +683,14 @@ public class BentoBusinessTools {
         boolean overdue = due.signum() > 0 && i.getDueDate() != null && i.getDueDate().isBefore(LocalDate.now());
         return new InvoiceSummary(i.getId(), i.getInvoiceNumber(), name(i.getType()), name(i.getKind()), name(i.getStatus()),
                 i.getPartnerId(), i.getCustomerName(), i.getInvoiceDate(), i.getDueDate(), i.getSubtotal(), i.getTax(),
-                i.getTotal(), due, overdue);
+                i.getTotal(), due, overdue, expenseAccount(i));
+    }
+
+    /** "6136 Rémunérations d'intermédiaires et honoraires"; null when the bill has no account of its own. */
+    private String expenseAccount(Invoice i) {
+        if (i.getExpenseAccountId() == null) return null;
+        var account = expenseAccounts.byId(i.getOrganizationId()).get(i.getExpenseAccountId());
+        return account == null ? null : account.label();
     }
 
     private static FileSummary file(StoredFile f) {

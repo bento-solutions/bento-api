@@ -117,6 +117,9 @@ public class PartnerResponse {
     @JsonProperty("supplierGroupId")
     private UUID supplierGroupId;
 
+    @JsonProperty("expenseAccountId")
+    private UUID expenseAccountId;
+
     @JsonProperty("businessGroupId")
     private UUID businessGroupId;
 
@@ -172,6 +175,7 @@ public class PartnerResponse {
                 .sourceUrl(partner.getSourceUrl())
                 .customerGroupId(partner.getCustomerGroupId())
                 .supplierGroupId(partner.getSupplierGroupId())
+                .expenseAccountId(partner.getExpenseAccountId())
                 .businessGroupId(partner.getBusinessGroupId())
                 .createdAt(partner.getCreatedAt())
                 .deletedAt(partner.getDeletedAt())

@@ -39,6 +39,7 @@ public class PartnerService {
     private final BusinessTypeRepository businessTypeRepository;
     private final ApplicationEventPublisher eventPublisher;
     private final com.bento.crm.ledger.service.LedgerPostingSetupService postingSetup;
+    private final com.bento.crm.ledger.service.ExpenseAccountService expenseAccounts;
 
     @Transactional
     public Partner createPartner(CreatePartnerRequest request) {
@@ -98,6 +99,8 @@ public class PartnerService {
         partner.setCustomerGroupId(request.getCustomerGroupId());
         partner.setSupplierGroupId(request.getSupplierGroupId());
         partner.setBusinessGroupId(request.getBusinessGroupId());
+        if (request.getExpenseAccountId() != null) expenseAccounts.require(orgId, request.getExpenseAccountId());
+        partner.setExpenseAccountId(request.getExpenseAccountId());
 
         Partner saved = partnerRepository.save(partner);
         notifyIfAssigned(orgId, null, saved);
@@ -385,6 +388,12 @@ public class PartnerService {
         if (request.isCustomerGroupIdSet()) partner.setCustomerGroupId(request.getCustomerGroupId());
         if (request.isSupplierGroupIdSet()) partner.setSupplierGroupId(request.getSupplierGroupId());
         if (request.isBusinessGroupIdSet()) partner.setBusinessGroupId(request.getBusinessGroupId());
+        if (request.isExpenseAccountIdSet()) {
+            if (request.getExpenseAccountId() != null && !request.getExpenseAccountId().equals(partner.getExpenseAccountId())) {
+                expenseAccounts.require(partner.getOrganizationId(), request.getExpenseAccountId());
+            }
+            partner.setExpenseAccountId(request.getExpenseAccountId());
+        }
 
         Partner saved = partnerRepository.save(partner);
         notifyIfAssigned(saved.getOrganizationId(), previousAssignee, saved);

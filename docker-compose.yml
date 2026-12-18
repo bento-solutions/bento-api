@@ -139,11 +139,13 @@ services:
       - ./uploads:/data/uploads
       - ./secrets:/data/secrets:ro
     healthcheck:
-      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/api/v1/actuator/health"]
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "--max-time", "4", "http://localhost:8080/api/v1/actuator/health"]
       interval: 15s
       timeout: 5s
       retries: 5
-      start_period: 40s
+      # Startup takes about 90 s (Flyway, Hibernate, MCP tools) and the first request is slow;
+      # 40 s marked a healthy deploy unhealthy on 2026-12-13. deploy.sh waits up to 240 s.
+      start_period: 180s
     networks:
       - crm-network
       - proxy

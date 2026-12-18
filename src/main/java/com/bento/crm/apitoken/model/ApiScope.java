@@ -45,7 +45,22 @@ public enum ApiScope {
     /** Read bank accounts, statements and their lines, and what each unmatched line could be. */
     BANK_READ("bank:read", Set.of(Permission.PAYMENTS_READ)),
     /** Import statements stored in Bento and match their lines to invoices, payments and expenses. Never delete. */
-    BANK_WRITE("bank:write", Set.of(Permission.PAYMENTS_READ, Permission.PAYMENTS_WRITE));
+    BANK_WRITE("bank:write", Set.of(Permission.PAYMENTS_READ, Permission.PAYMENTS_WRITE)),
+    SALES_READ("sales:read", Set.of(Permission.DEALS_READ, Permission.DEAL_ACTIVITIES_READ, Permission.PROPOSALS_READ)),
+    SALES_WRITE("sales:write", Set.of(Permission.DEALS_READ, Permission.DEALS_CREATE, Permission.DEALS_WRITE,
+            Permission.DEAL_ACTIVITIES_READ, Permission.DEAL_ACTIVITIES_CREATE, Permission.DEAL_ACTIVITIES_WRITE,
+            Permission.PROPOSALS_READ, Permission.PROPOSALS_CREATE, Permission.PROPOSALS_WRITE)),
+    PAYMENTS_READ("payments:read", Set.of(Permission.PAYMENTS_READ)),
+    PAYMENTS_WRITE("payments:write", Set.of(Permission.PAYMENTS_READ, Permission.PAYMENTS_CREATE, Permission.PAYMENTS_WRITE)),
+    PURCHASES_READ("purchases:read", Set.of(Permission.PURCHASE_ORDERS_READ)),
+    PURCHASES_WRITE("purchases:write", Set.of(Permission.PURCHASE_ORDERS_READ, Permission.PURCHASE_ORDERS_CREATE,
+            Permission.PURCHASE_ORDERS_WRITE)),
+    LEDGER_WRITE("ledger:write", Set.of(Permission.LEDGER_READ, Permission.LEDGER_WRITE)),
+    TICKETS_READ("tickets:read", Set.of(Permission.TICKETS_READ)),
+    TICKETS_WRITE("tickets:write", Set.of(Permission.TICKETS_READ, Permission.TICKETS_CREATE, Permission.TICKETS_WRITE)),
+    AUTOMATION_READ("automation:read", Set.of(Permission.AUTOMATION_RULES_READ)),
+    AUTOMATION_WRITE("automation:write", Set.of(Permission.AUTOMATION_RULES_READ, Permission.AUTOMATION_RULES_CREATE,
+            Permission.AUTOMATION_RULES_WRITE));
 
     private final String value;
     private final Set<Permission> permissions;

@@ -54,6 +54,14 @@ public class ChatCompletionsModel implements VoiceModel {
             body.put("reasoning_effort", props.getReasoningEffort());
         }
         body.put("max_tokens", props.getMaxTokens());
+        return post(body);
+    }
+
+    /** One request with a ready body: for callers that ask for something other than a conversation turn. */
+    JsonNode post(ObjectNode body) {
+        if (!configured()) {
+            throw new VoiceModelException("The voice assistant is not set up on this server", null);
+        }
         try {
             return client().post()
                     .uri("/chat/completions")

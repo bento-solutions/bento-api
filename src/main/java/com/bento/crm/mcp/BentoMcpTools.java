@@ -174,6 +174,30 @@ public class BentoMcpTools {
         }
     }
 
+    /** The whole record of a contact, as the contact page shows it. */
+    public record PartnerDetail(UUID id, String type, String recordType, String name, String companyName, String phone,
+                                String email, String city, String country, String stage, String source,
+                                Integer score, String temperature, String priority, String qualification,
+                                UUID assignedToUserId, UUID ownerId, java.math.BigDecimal estimatedDealValue,
+                                Integer probability, java.time.LocalDate expectedCloseDate, String comments, String notes,
+                                java.util.Map<String, Object> company, List<java.util.Map<String, Object>> productInterests,
+                                Instant createdAt, Instant updatedAt) {
+        static PartnerDetail of(Partner p) {
+            return new PartnerDetail(p.getId(), name(p.getType()), name(p.getRecordType()), p.getName(), p.getCompanyName(),
+                    p.getPhone(), p.getEmail(), p.getCity(), p.getCountry(), name(p.getStage()), name(p.getSource()),
+                    p.getScore(), name(p.getTemperature()), name(p.getPriority()), name(p.getQualification()),
+                    p.getAssignedToUserId(), p.getOwnerId(), p.getEstimatedDealValue(), p.getProbability(),
+                    p.getExpectedCloseDate(), p.getComments(), p.getNotes(),
+                    p.getCompany() == null || p.getCompany().isEmpty() ? null : p.getCompany(),
+                    p.getProductInterests() == null || p.getProductInterests().isEmpty() ? null : p.getProductInterests(),
+                    p.getCreatedAt(), p.getUpdatedAt());
+        }
+
+        private static String name(Enum<?> e) {
+            return e == null ? null : e.name();
+        }
+    }
+
     @McpTool(name = "crm_search_partners",
             description = "Search leads, prospects, customers and vendors by name, company, email, phone or city.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
@@ -190,13 +214,14 @@ public class BentoMcpTools {
     }
 
     @McpTool(name = "crm_get_partner",
-            description = "One partner (lead, prospect, customer or vendor) by id.",
+            description = "One partner (lead, prospect, customer or vendor) by id: the whole record. For its legal "
+                    + "identity, people, history, deals and invoices as well, use crm_partner_overview.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
-    public PartnerSummary getPartner(McpTransportContext context,
+    public PartnerDetail getPartner(McpTransportContext context,
                                      @McpToolParam(description = "Partner id") String partnerId) {
         ApiTokenPrincipal caller = McpCaller.require(context, "partners:read");
         return partnerRepository.findByOrganizationIdAndId(caller.organizationId(), uuid(partnerId, "partnerId"))
-                .map(PartnerSummary::of)
+                .map(PartnerDetail::of)
                 .orElseThrow(() -> new McpCaller.McpToolException("Partner not found"));
     }
 

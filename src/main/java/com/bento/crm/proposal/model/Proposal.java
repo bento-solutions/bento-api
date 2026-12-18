@@ -12,6 +12,8 @@ import org.hibernate.type.SqlTypes;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Entity
@@ -57,6 +59,18 @@ public class Proposal extends BaseTenantEntity {
     private Instant confirmedAt;
 
     private Instant sentAt;
+
+    /** The devis number (DEV-2026-0001), given on creation or, for older ones, on first print. */
+    private String proposalNumber;
+
+    /** Printed under the title: what the devis covers, in a sentence or two. */
+    @Column(columnDefinition = "text")
+    private String introduction;
+
+    /** The lines as the sales form sends them: product, description, qty, unitPrice, optional vatRate. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(columnDefinition = "jsonb")
+    private List<Map<String, Object>> lines;
 
     public enum ProposalStatus {
         DRAFT, SENT, CONFIRMED, REJECTED, EXPIRED

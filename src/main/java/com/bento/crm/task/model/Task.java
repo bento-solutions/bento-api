@@ -38,6 +38,10 @@ public class Task extends BaseTenantEntity {
     @Column(columnDefinition = "uuid")
     private UUID assignedToUserId;
 
+    /** The project (mission) this record belongs to. */
+    @Column(columnDefinition = "uuid")
+    private UUID missionId;
+
     @Column(nullable = false, columnDefinition = "uuid")
     private UUID assignedByUserId;
 

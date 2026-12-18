@@ -58,8 +58,10 @@ public class TaskController {
             @RequestParam(required = false) UUID relatedEntityId,
             @Parameter(description = "Only tasks assigned to this user id, or 'none' for unassigned tasks")
             @RequestParam(required = false) String assignedToUserId,
+            @Parameter(description = "Only tasks of this project")
+            @RequestParam(required = false) UUID missionId,
             Pageable pageable) {
-        Page<Task> page = taskService.listTasks(relatedEntityType, relatedEntityId, assignedToUserId, pageable);
+        Page<Task> page = taskService.listTasks(relatedEntityType, relatedEntityId, assignedToUserId, missionId, pageable);
         Page<TaskResponse> dtoPage = page.map(TaskResponse::fromEntity);
         return ResponseEntity.ok(PageResponse.fromPage(dtoPage));
     }

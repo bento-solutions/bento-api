@@ -1106,66 +1106,16 @@ public class PdfDocumentService {
     }
 
     public byte[] generateProposalPdf(Proposal proposal, Partner client, Organization org) {
-        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            Document document = new Document(PageSize.A4, 36, 36, 36, 36);
-            PdfWriter.getInstance(document, out);
-            document.open();
+        return generateProposalPdf(proposal, client, org, null);
+    }
 
-            // Header
-            PdfPTable headerTable = new PdfPTable(2);
-            headerTable.setWidthPercentage(100);
-            headerTable.setWidths(new float[]{60, 40});
-
-            PdfPCell leftCell = new PdfPCell();
-            leftCell.setBorder(Rectangle.NO_BORDER);
-            leftCell.addElement(new Paragraph(org != null && org.getName() != null ? org.getName() : "Bento CRM", FONT_TITLE));
-            headerTable.addCell(leftCell);
-
-            PdfPCell rightCell = new PdfPCell();
-            rightCell.setBorder(Rectangle.NO_BORDER);
-
-            Paragraph docType = new Paragraph("DEVIS / PROPOSITION", FONT_TITLE);
-            docType.setAlignment(Element.ALIGN_RIGHT);
-            rightCell.addElement(docType);
-
-            Paragraph numP = new Paragraph("Réf : " + proposal.getId().toString().substring(0, 8).toUpperCase(), FONT_SUBTITLE);
-            numP.setAlignment(Element.ALIGN_RIGHT);
-            rightCell.addElement(numP);
-
-            headerTable.addCell(rightCell);
-            document.add(headerTable);
-
-            document.add(new Paragraph(" "));
-
-            // Client Info
-            PdfPTable clientTable = new PdfPTable(1);
-            clientTable.setWidthPercentage(100);
-            PdfPCell clientCell = new PdfPCell();
-            clientCell.setBackgroundColor(HEADER_BG);
-            clientCell.setBorderColor(BORDER_COLOR);
-            clientCell.setPadding(10);
-            clientCell.addElement(new Paragraph("PROPOSITION DESTINÉE À :", FONT_SECTION));
-            clientCell.addElement(new Paragraph(client != null ? client.getName() : "Client", FONT_SUBTITLE));
-            clientTable.addCell(clientCell);
-            document.add(clientTable);
-
-            document.add(new Paragraph(" "));
-
-            // Proposal Content
-            Paragraph titleP = new Paragraph("Objet : " + (proposal.getTitle() != null ? proposal.getTitle() : "Proposition commerciale"), FONT_SUBTITLE);
-            document.add(titleP);
-
-            document.add(new Paragraph(" "));
-
-            PdfPTable valTable = new PdfPTable(2);
-            valTable.setWidthPercentage(50);
-            valTable.setHorizontalAlignment(Element.ALIGN_LEFT);
-            BigDecimal oppVal = proposal.getOpportunityValue() != null ? proposal.getOpportunityValue() : BigDecimal.ZERO;
-            addTotalRow(valTable, "Montant de l'offre :", formatNumber(oppVal) + " MAD", true);
-            document.add(valTable);
-
-            document.close();
-            return out.toByteArray();
+    /**
+     * The devis PDF, dressed with the same identity as the invoices (legal name and identifiers,
+     * logo, accent, bank details): see {@link DevisPdfRenderer} for the layout.
+     */
+    public byte[] generateProposalPdf(Proposal proposal, Partner client, Organization org, InvoiceBranding branding) {
+        try {
+            return DevisPdfRenderer.render(proposal, client, org, branding);
         } catch (Exception e) {
             log.error("Failed to generate proposal PDF", e);
             throw new RuntimeException("Error generating proposal PDF", e);

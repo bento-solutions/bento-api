@@ -123,8 +123,8 @@ class AnalyticDimensionsTest extends IntegrationTestBase {
                 {"partnerId": "%s", "title": "Audit 2026", "stage": "CLOSED_WON", "amount": 10000, "orderNumber": "CMD-9"}
                 """.formatted(customer), 201).get("id").asText();
         String mission = json(post("/deals/" + deal + "/mission"), token, null, 201).get("id").asText();
-        // Creating the mission created no cost center.
-        assertThat(json(get("/ledger/cost-centers"), token, null, 200)).hasSize(6);
+        // The project brought its own cost center (PRJ-…), beside the six seeded ones.
+        assertThat(json(get("/ledger/cost-centers"), token, null, 200)).hasSize(7);
         String prod = costCenter(token, "PROD");
 
         JsonNode ex = json(post("/expenses"), token, """
