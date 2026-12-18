@@ -1,5 +1,7 @@
 package com.bento.crm.apitoken.security;
 
+import com.bento.crm.apitoken.model.ApiScope;
+
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
@@ -32,7 +34,7 @@ public final class ApiTokenPaths {
     private static final Set<String> TASKS_WRITE = Set.of("tasks:write");
     private static final Set<String> PAYROLL_READ = Set.of("payroll:read", "payroll:write");
     private static final Set<String> PAYROLL_WRITE = Set.of("payroll:write");
-    private static final Set<String> LEDGER_READ = Set.of("ledger:read");
+    private static final Set<String> LEDGER_READ = ApiScope.LEDGER_READERS;
     private static final Set<String> CASHPLAN_READ = Set.of("cashplan:read");
 
     private static Rule rule(String method, String regex, Set<String> scopes) {

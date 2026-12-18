@@ -65,9 +65,13 @@ public final class AccessCatalog {
         role("LEDGER_CLOSING", "FINANCE", LEDGER_READ, LEDGER_CLOSE);
 
         // People
-        role("HR", "PEOPLE", HR_READ, HR_WRITE, FILES_READ);
-        role("PAYROLL", "PEOPLE", HR_READ, PAYROLL_READ, PAYROLL_WRITE);
-        role("PAYROLL_SETTINGS", "PEOPLE", PAYROLL_READ, PAYROLL_SETTINGS_WRITE);
+        // HR and payroll read the ledger (payroll posts to it), never write it; a payroll month's entry is posted by
+        // validating the month, which needs payroll rights only.
+        role("HR", "PEOPLE", HR_READ, HR_WRITE, FILES_READ, LEDGER_READ);
+        role("PAYROLL", "PEOPLE", HR_READ, PAYROLL_READ, PAYROLL_WRITE, LEDGER_READ);
+        role("PAYROLL_SETTINGS", "PEOPLE", PAYROLL_READ, PAYROLL_SETTINGS_WRITE, LEDGER_READ);
+        // Read-only payroll (payslips included), for finance: checking the payroll's tax and social deadlines.
+        role("PAYROLL_VIEW", "PEOPLE", HR_READ, PAYROLL_READ);
 
         // Administration
         role("DELETE_RECORDS", "ADMIN", PARTNERS_DELETE, DEALS_DELETE, DEAL_ACTIVITIES_DELETE, PROPOSALS_DELETE,
@@ -83,7 +87,7 @@ public final class AccessCatalog {
     public static final List<JobRoleDefault> JOB_ROLES = List.of(
             new JobRoleDefault("ADMINISTRATOR", List.copyOf(ROLES.keySet())),
             new JobRoleDefault("FINANCE_MANAGER", List.of("SELF_SERVICE", "COLLABORATION", "REPORTS", "ACCOUNTS_RECEIVABLE",
-                    "ACCOUNTS_PAYABLE", "PURCHASING", "BANK", "GENERAL_LEDGER", "LEDGER_CLOSING", "PAYROLL")),
+                    "ACCOUNTS_PAYABLE", "PURCHASING", "BANK", "GENERAL_LEDGER", "LEDGER_CLOSING", "PAYROLL_VIEW")),
             new JobRoleDefault("FINANCIAL_ANALYST", List.of("SELF_SERVICE", "COLLABORATION", "REPORTS", "ACCOUNTS_RECEIVABLE",
                     "ACCOUNTS_PAYABLE", "BANK", "GENERAL_LEDGER")),
             new JobRoleDefault("ACCOUNTANT", List.of("SELF_SERVICE", "COLLABORATION", "ACCOUNTS_RECEIVABLE",

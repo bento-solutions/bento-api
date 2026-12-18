@@ -212,6 +212,17 @@ class McpBusinessToolsTest extends IntegrationTestBase {
         }
     }
 
+    @Test
+    void aPayrollTokenReadsTheLedgerAndNeverWritesIt() throws Exception {
+        String payroll = token(signUpAndLogin(), "[\"payroll:read\"]");
+        JsonNode read = result(call(payroll, "ledger_trial_balance", "{}"));
+        assertThat(read.path("isError").asBoolean(false)).as(read.toString()).isFalse();
+        JsonNode write = result(call(payroll, "ledger_post_entry",
+                "{\"date\": \"2026-12-01\", \"lines\": [{\"accountCode\": \"6171\", \"debit\": 1}, {\"accountCode\": \"4432\", \"credit\": 1}]}"));
+        assertThat(write.path("isError").asBoolean()).as(write.toString()).isTrue();
+        assertThat(write.toString()).contains("ledger:write");
+    }
+
     // --- helpers -------------------------------------------------------------------------------
 
     private ResultActions rpc(String bearer, String method, String params) throws Exception {

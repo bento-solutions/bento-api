@@ -34,10 +34,12 @@ public enum ApiScope {
     TASKS_READ("tasks:read", Set.of(Permission.TASKS_READ)),
     /** Create and update tasks. Never delete. */
     TASKS_WRITE("tasks:write", Set.of(Permission.TASKS_READ, Permission.TASKS_CREATE, Permission.TASKS_WRITE)),
-    /** Read employees and payroll runs, and compute a month's payroll without saving it. */
-    PAYROLL_READ("payroll:read", Set.of(Permission.PAYROLL_READ, Permission.HR_READ)),
-    /** Save payroll runs (each posts its ledger entry) and edit employees. Never delete. */
-    PAYROLL_WRITE("payroll:write", Set.of(Permission.PAYROLL_READ, Permission.PAYROLL_WRITE, Permission.HR_READ, Permission.HR_WRITE)),
+    /** Read employees and payroll runs, compute a month's payroll without saving it, and read the ledger. */
+    PAYROLL_READ("payroll:read", Set.of(Permission.PAYROLL_READ, Permission.HR_READ, Permission.LEDGER_READ),
+            Set.of(Permission.PAYROLL_READ, Permission.HR_READ)),
+    /** Save payroll runs (each posts its ledger entry) and edit employees, and read the ledger. Never delete, never write the ledger. */
+    PAYROLL_WRITE("payroll:write", Set.of(Permission.PAYROLL_READ, Permission.PAYROLL_WRITE, Permission.HR_READ, Permission.HR_WRITE,
+            Permission.LEDGER_READ), Set.of(Permission.PAYROLL_WRITE, Permission.HR_WRITE)),
     /** Read the ledger: trial balance, general ledger, partner balances, financial statements, VAT totals. */
     LEDGER_READ("ledger:read", Set.of(Permission.LEDGER_READ)),
     /** Read the cash plan: cash today and the weeks ahead. */
@@ -64,10 +66,22 @@ public enum ApiScope {
 
     private final String value;
     private final Set<Permission> permissions;
+    /** Who may grant the scope: an owner with at least one of these (by default, of its permissions). */
+    private final Set<Permission> grantedBy;
 
     ApiScope(String value, Set<Permission> permissions) {
+        this(value, permissions, permissions);
+    }
+
+    /** A payroll scope also reads the ledger, but only payroll or HR rights may grant it, never the ledger right alone. */
+    ApiScope(String value, Set<Permission> permissions, Set<Permission> grantedBy) {
         this.value = value;
         this.permissions = permissions;
+        this.grantedBy = grantedBy;
+    }
+
+    public Set<Permission> grantedBy() {
+        return grantedBy;
     }
 
     public String value() {
@@ -77,6 +91,9 @@ public enum ApiScope {
     public Set<Permission> permissions() {
         return permissions;
     }
+
+    /** The scopes that may read the ledger: ledger:read, and the payroll scopes (payroll reads the ledger it posts to). */
+    public static final Set<String> LEDGER_READERS = Set.of("ledger:read", "payroll:read", "payroll:write");
 
     public static Optional<ApiScope> of(String value) {
         return Arrays.stream(values()).filter(s -> s.value.equals(value)).findFirst();

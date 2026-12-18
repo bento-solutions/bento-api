@@ -73,8 +73,16 @@ class AccessFlowTest extends IntegrationTestBase {
         assertThat(AccessCatalog.permissions(AccessCatalog.jobRole("EMPLOYEE").accessRoles()))
                 .containsExactly(Permission.SELF_SERVICE);
         assertThat(AccessCatalog.permissions(AccessCatalog.jobRole("HR_OFFICER").accessRoles()))
-                .contains(Permission.HR_READ, Permission.HR_WRITE)
-                .doesNotContain(Permission.PAYROLL_READ, Permission.LEDGER_READ, Permission.PARTNERS_READ);
+                .contains(Permission.HR_READ, Permission.HR_WRITE, Permission.LEDGER_READ)
+                .doesNotContain(Permission.PAYROLL_READ, Permission.LEDGER_WRITE, Permission.PARTNERS_READ);
+        // HR and payroll read the ledger, never write it; the finance manager reads the payroll, never writes it.
+        for (String job : List.of("HR_MANAGER", "PAYROLL_OFFICER")) {
+            assertThat(AccessCatalog.permissions(AccessCatalog.jobRole(job).accessRoles())).as(job)
+                    .contains(Permission.LEDGER_READ).doesNotContain(Permission.LEDGER_WRITE, Permission.LEDGER_CLOSE);
+        }
+        assertThat(AccessCatalog.permissions(AccessCatalog.jobRole("FINANCE_MANAGER").accessRoles()))
+                .contains(Permission.PAYROLL_READ, Permission.HR_READ, Permission.LEDGER_WRITE)
+                .doesNotContain(Permission.PAYROLL_WRITE, Permission.PAYROLL_SETTINGS_WRITE, Permission.HR_WRITE);
     }
 
     @Test

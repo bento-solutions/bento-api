@@ -1,5 +1,6 @@
 package com.bento.crm.mcp;
 
+import com.bento.crm.apitoken.model.ApiScope;
 import com.bento.crm.apitoken.security.ApiTokenPrincipal;
 import com.bento.crm.whatsapp.service.WaActor;
 import io.modelcontextprotocol.common.McpTransportContext;
@@ -16,7 +17,8 @@ public final class McpCaller {
     }
 
     /**
-     * @param anyOfScopes the call is allowed if the token has at least one of these
+     * @param anyOfScopes the call is allowed if the token has at least one of these; a tool open to ledger:read is also
+     *                    open to the payroll scopes ({@link ApiScope#LEDGER_READERS})
      * @throws McpToolException when the token lacks every one of them
      */
     public static ApiTokenPrincipal require(McpTransportContext context, String... anyOfScopes) {
@@ -24,7 +26,9 @@ public final class McpCaller {
         if (!(value instanceof ApiTokenPrincipal principal)) {
             throw new McpToolException("Not authenticated: connect with a Bento API token (Authorization: Bearer bento_pat_…)");
         }
-        if (anyOfScopes.length > 0 && Arrays.stream(anyOfScopes).noneMatch(principal::hasScope)) {
+        boolean ledgerRead = Arrays.asList(anyOfScopes).contains("ledger:read");
+        if (anyOfScopes.length > 0 && Arrays.stream(anyOfScopes).noneMatch(principal::hasScope)
+                && !(ledgerRead && ApiScope.LEDGER_READERS.stream().anyMatch(principal::hasScope))) {
             throw new McpToolException("This API token does not have the " + String.join(" or ", anyOfScopes)
                     + " scope. Create a token with it in Bento → Settings → API tokens.");
         }

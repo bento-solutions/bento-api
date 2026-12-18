@@ -84,7 +84,7 @@ public class ApiTokenService {
         Set<String> accepted = new LinkedHashSet<>();
         for (String s : scopes) {
             ApiScope scope = ApiScope.of(s).orElseThrow(() -> new IllegalArgumentException("Unknown scope " + s));
-            if (scope.permissions().stream().noneMatch(ownerPermissions::contains)) {
+            if (scope.grantedBy().stream().noneMatch(ownerPermissions::contains)) {
                 throw new AccessDeniedException("Your role cannot grant " + s);
             }
             accepted.add(scope.value());
