@@ -274,12 +274,84 @@ class ExpenseReportTest extends IntegrationTestBase {
         JsonNode cancelled = json(post("/expense-reports/" + report + "/cancel"), token, null, 200);
         assertThat(cancelled.get("status").asText()).isEqualTo("CANCELLED");
         json(post("/expense-reports/" + report + "/post"), token, null, 400);
-        json(delete("/expense-reports/" + report), token, null, 400);
         assertThat(json(get("/expenses"), token, null, 200).get("content")).isEmpty();
 
         // A draft never posted is deleted.
         json(delete("/expense-reports/" + mine.get("id").asText()), token, null, 204);
         json(get("/expense-reports/" + mine.get("id").asText()), token, null, 404);
+    }
+
+    @Test
+    void aCancelledReportNeverNumberedIsDeletedWithItsLinesAndFiles() throws Exception {
+        String token = org();
+        UUID orgId = orgIdOf(token);
+        LocalDate day = LocalDate.now().minusDays(3);
+        String report = report(token, day, day);
+        String expense = line(token, report, """
+                {"expenseDate": "%s", "category": "MEALS", "amount": 600, "vatCode": "TVA20"}
+                """.formatted(day)).get("lines").get(0).get("id").asText();
+        upload(token, "EXPENSE", expense, "ticket.png", "image/png", png());
+        upload(token, "EXPENSE_REPORT", report, "notes.txt", "text/plain", "ordre de mission".getBytes());
+        // Another report, which must not lose anything.
+        String other = report(token, day, day);
+        upload(token, "EXPENSE_REPORT", other, "autre.txt", "text/plain", "autre".getBytes());
+
+        // Cancelling keeps the lines and files on the report; it never had a number or an entry.
+        JsonNode cancelled = json(post("/expense-reports/" + report + "/cancel"), token, null, 200);
+        assertThat(cancelled.has("number")).isFalse();
+        assertThat(cancelled.get("lines")).hasSize(1);
+        assertThat(json(get("/expense-reports?status=CANCELLED"), token, null, 200).get("content")).hasSize(1);
+
+        json(delete("/expense-reports/" + report), token, null, 204);
+
+        json(get("/expense-reports/" + report), token, null, 404);
+        json(delete("/expense-reports/" + report), token, null, 404);
+        assertThat(json(get("/expense-reports?status=CANCELLED"), token, null, 200).get("content")).isEmpty();
+        JsonNode list = json(get("/expense-reports"), token, null, 200).get("content");
+        assertThat(list).hasSize(1);
+        assertThat(list.get(0).get("id").asText()).isEqualTo(other);
+        assertThat(json(get("/expenses"), token, null, 200).get("content")).isEmpty();
+
+        // No orphan line, file or ledger entry.
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM expense WHERE expense_report_id = ? AND deleted_at IS NULL",
+                Long.class, UUID.fromString(report))).isZero();
+        assertThat(jdbc.queryForList("SELECT file_name FROM stored_file WHERE organization_id = ?", String.class, orgId))
+                .containsExactly("autre.txt");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM ledger_entry WHERE organization_id = ?", Long.class, orgId)).isZero();
+    }
+
+    @Test
+    void aNumberedReportIsNeverDeleted() throws Exception {
+        String token = org();
+        LocalDate day = LocalDate.now().minusDays(3);
+        String report = report(token, day, day);
+        line(token, report, """
+                {"expenseDate": "%s", "category": "MEALS", "amount": 600, "vatCode": "TVA20"}
+                """.formatted(day));
+        String number = json(post("/expense-reports/" + report + "/post"), token, null, 200).get("number").asText();
+        String only = "Only a draft or cancelled expense report can be deleted";
+        assertThat(json(delete("/expense-reports/" + report), token, null, 400).get("detail").asText()).isEqualTo(only);
+
+        // Unposted then cancelled, it keeps its number and stays.
+        json(post("/expense-reports/" + report + "/unpost"), token, null, 200);
+        json(delete("/expense-reports/" + report), token, null, 400);
+        json(post("/expense-reports/" + report + "/cancel"), token, null, 200);
+        assertThat(json(delete("/expense-reports/" + report), token, null, 400).get("detail").asText())
+                .contains("has a number").contains("numbering");
+        JsonNode kept = json(get("/expense-reports?status=CANCELLED"), token, null, 200).get("content");
+        assertThat(kept).hasSize(1);
+        assertThat(kept.get(0).get("number").asText()).isEqualTo(number);
+        assertThat(kept.get(0).get("lineCount").asInt()).isEqualTo(1);
+
+        // Nor is a reimbursed one.
+        String paid = report(token, day, day);
+        line(token, paid, """
+                {"expenseDate": "%s", "category": "TRAVEL", "amount": 100}
+                """.formatted(day));
+        json(post("/expense-reports/" + paid + "/post"), token, null, 200);
+        json(post("/expense-reports/" + paid + "/reimburse"), token,
+                "{\"date\": \"" + LocalDate.now() + "\", \"method\": \"CASH\"}", 200);
+        assertThat(json(delete("/expense-reports/" + paid), token, null, 400).get("detail").asText()).isEqualTo(only);
     }
 
     @Test
