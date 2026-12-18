@@ -20,10 +20,12 @@ import java.util.UUID;
  * The payroll's accrued expenses on a cut-off date, proposed to the cut-off assistant (nothing posts until the user
  * posts the cut-off; it is reversed the next day):
  * <ul>
- * <li>the paid leave each employee is owed: days × a month's salary and accessories with the seniority bonus ÷ 26
- * (art. 249-250, 238), as the leave paid to a leaver;</li>
+ * <li>the paid leave each employee is owed: the days a leaver would be paid on that date, with the same art. 251
+ * limit (the year and the two before it, {@link HrLeaveService#owed}), × a month's salary and accessories with the
+ * seniority bonus ÷ 26 (art. 249-250, 238), as the leave paid to a leaver;</li>
  * <li>a year-end bonus (13th month), when the organization sets YEAR_END_BONUS_MONTHS: the months of base salary ×
- * the share of the year worked to the date, less what payslips of the year already paid (TREIZIEME_MOIS);</li>
+ * the share of the year worked to the date, less what payslips of the year already paid under the TREIZIEME_MOIS
+ * element (a 13th month typed as a one-off bonus is not seen, so the label says so); interns (INTERN) are left out;</li>
  * <li>each with its employer charges, at the employee's last validated payslip's ratio of employer charges to gross
  * (it carries the CNSS ceiling and the CIMR), else at the employer rates in force without the ceiling.</li>
  * </ul>
@@ -51,19 +53,25 @@ public class PayrollAccrualService implements PayrollCutoffSource {
         List<PayrollEngine.EmployeeInput> staff = hr.forPayroll(orgId, month, calc.employees(orgId, month)).stream()
                 .filter(e -> !e.hireDate().isAfter(date) && (e.exitDate() == null || e.exitDate().isAfter(date))).toList();
         if (staff.isEmpty()) return List.of();
-        Map<UUID, BigDecimal> owed = leave.owedAt(orgId, date);
+        Map<UUID, HrLeaveService.Owed> owed = leave.owedAt(orgId, date);
         BigDecimal perMonth = p.optional(PayrollParameters.LEAVE_PAY_DAYS_PER_MONTH);
         BigDecimal bonusMonths = p.optional(PayrollParameters.YEAR_END_BONUS_MONTHS);
         BigDecimal fallbackRate = employerRate(p);
         Map<UUID, BigDecimal> paidBonus = paidBonus(orgId, date);
 
         BigDecimal leavePay = ZERO, leaveCharges = ZERO, bonusPay = ZERO, bonusCharges = ZERO, leaveDays = BigDecimal.ZERO;
-        int leaveCount = 0, bonusCount = 0, noRate = 0;
+        BigDecimal beyond = BigDecimal.ZERO;
+        int leaveCount = 0, bonusCount = 0, noRate = 0, limited = 0, interns = 0;
         for (PayrollEngine.EmployeeInput e : staff) {
             BigDecimal ratio = lastRatio(orgId, e.id(), date);
             if (ratio == null) ratio = fallbackRate;
             if (ratio == null) noRate++;
-            BigDecimal days = owed.getOrDefault(e.id(), BigDecimal.ZERO);
+            HrLeaveService.Owed o = owed.get(e.id());
+            BigDecimal days = o == null ? BigDecimal.ZERO : o.days();
+            if (o != null && o.beyond().signum() > 0) {
+                beyond = beyond.add(o.beyond());
+                limited++;
+            }
             if (days.signum() > 0 && perMonth != null && perMonth.signum() > 0) {
                 BigDecimal amount = PayrollEngine.money(monthlyLeavePay(e, p, date).multiply(days).divide(perMonth, 10, RoundingMode.HALF_UP));
                 leavePay = leavePay.add(amount);
@@ -71,7 +79,9 @@ public class PayrollAccrualService implements PayrollCutoffSource {
                 leaveDays = leaveDays.add(days);
                 leaveCount++;
             }
-            if (bonusMonths != null && bonusMonths.signum() > 0) {
+            boolean intern = "INTERN".equals(e.contractType());
+            if (intern && bonusMonths != null && bonusMonths.signum() > 0) interns++;
+            if (!intern && bonusMonths != null && bonusMonths.signum() > 0) {
                 LocalDate start = e.hireDate().isAfter(date.withDayOfYear(1)) ? e.hireDate() : date.withDayOfYear(1);
                 BigDecimal share = BigDecimal.valueOf(ChronoUnit.DAYS.between(start, date) + 1)
                         .divide(BigDecimal.valueOf(date.lengthOfYear()), 10, RoundingMode.HALF_UP);
@@ -87,10 +97,12 @@ public class PayrollAccrualService implements PayrollCutoffSource {
         String expense = debit(orgId, "BASE", "6171");
         String social = debit(orgId, "CNSS", "6174");
         String partial = noRate > 0 ? " – charges non estimées pour " + noRate + " salarié(s) [À VÉRIFIER]" : "";
+        String cut = limited == 0 ? "" : " – " + beyond.setScale(2, RoundingMode.HALF_UP).toPlainString() + " j au-delà de l'année et des"
+                + " deux précédentes non provisionnés (art. 251), " + limited + " salarié(s) : à revoir";
         List<Accrual> out = new ArrayList<>();
         if (leavePay.signum() > 0) {
             out.add(new Accrual("PAY", "PAYROLL:LEAVE", expense, "Congés payés acquis non pris au " + date + " ("
-                    + leaveDays.setScale(2, RoundingMode.HALF_UP).toPlainString() + " j, " + leaveCount + " salarié(s))", leavePay));
+                    + leaveDays.setScale(2, RoundingMode.HALF_UP).toPlainString() + " j, " + leaveCount + " salarié(s))" + cut, leavePay));
             if (leaveCharges.signum() > 0) {
                 out.add(new Accrual("SOC", "PAYROLL:LEAVE_CHARGES", social, "Charges sociales sur congés payés au " + date + partial,
                         leaveCharges));
@@ -98,7 +110,8 @@ public class PayrollAccrualService implements PayrollCutoffSource {
         }
         if (bonusPay.signum() > 0) {
             out.add(new Accrual("PAY", "PAYROLL:YEAR_END_BONUS", expense, "13e mois acquis non versé au " + date + " ("
-                    + bonusCount + " salarié(s))", bonusPay));
+                    + bonusCount + " salarié(s)" + (interns > 0 ? ", " + interns + " stagiaire(s) exclu(s)" : "")
+                    + ") – déduit seulement ce qui a été payé avec l'élément « 13e mois », pas une prime ponctuelle", bonusPay));
             if (bonusCharges.signum() > 0) {
                 out.add(new Accrual("SOC", "PAYROLL:YEAR_END_BONUS_CHARGES", social, "Charges sociales sur 13e mois au " + date + partial,
                         bonusCharges));

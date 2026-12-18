@@ -546,17 +546,23 @@ public class HrLeaveService {
         return out;
     }
 
-    /** The paid leave days each employee is owed on a date (approved leave after it not taken yet), for the cut-off. */
-    Map<UUID, BigDecimal> owedAt(UUID orgId, LocalDate on) {
+    /**
+     * The paid leave days each employee would be paid on leaving on a date, for the cut-off: the same rule as a leaver's
+     * payout ({@link #owed}, with the same art. 251 limit), so the accrual and the final payslip cannot drift apart. Only
+     * the started month is not added: the cut-off accrues what is earned on the date.
+     */
+    Map<UUID, Owed> owedAt(UUID orgId, LocalDate on) {
         Ctx ctx = new Ctx(orgId);
-        Map<UUID, BigDecimal> out = new LinkedHashMap<>();
+        Map<UUID, Owed> out = new LinkedHashMap<>();
         for (Emp e : ctx.emps.values()) {
             if (e.hire() == null || e.hire().isAfter(on) || (e.exit() != null && e.exit().isBefore(on))) continue;
-            Balance b = balance(ctx, e, on, null);
-            out.put(e.id(), b.balance().add(b.planned()));
+            out.put(e.id(), owed(ctx, e, on, balance(ctx, e, on, null), false));
         }
         return out;
     }
+
+    /** Leave days owed on leaving: {@code days} after the art. 251 limit, {@code beyond} the days the limit left out. */
+    record Owed(BigDecimal days, BigDecimal beyond) {}
 
     public BalanceDetail balanceDetail(UUID employeeId, LocalDate asOf) {
         UUID orgId = org();
@@ -967,14 +973,25 @@ public class HrLeaveService {
      * month of service (art. 252). A proposal: HR reviews it, since balances may miss leave taken before Bento.
      */
     BigDecimal payoutDays(Ctx ctx, Emp e, LocalDate exit, Balance b) {
-        if (exit.isBefore(e.hire().plusMonths(1).minusDays(1))) return BigDecimal.ZERO.setScale(2);
+        return owed(ctx, e, exit, b, true).days();
+    }
+
+    /**
+     * The one rule for the leave owed on leaving on {@code exit}, shared by the leaver's payout and the cut-off accrual.
+     * Art. 251 (loi 65-99): the indemnity covers the leave "afférents aux 2 années antérieures" not taken, and a started
+     * month counts as a full one; read here as the calendar year of leaving and the two before it [À VÉRIFIER].
+     * {@code startedMonth}: add the month started on {@code exit} (a leaver, art. 251), not for the cut-off accrual.
+     */
+    Owed owed(Ctx ctx, Emp e, LocalDate exit, Balance b, boolean startedMonth) {
+        BigDecimal none = BigDecimal.ZERO.setScale(2);
+        if (exit.isBefore(e.hire().plusMonths(1).minusDays(1))) return new Owed(none, none);
         PayrollParameters p = ctx.params();
         BigDecimal perMonth = p.optional(PayrollParameters.LEAVE_DAYS_PER_MONTH);
         BigDecimal senDays = p.optional(PayrollParameters.LEAVE_SENIORITY_DAYS);
         BigDecimal senYears = p.optional(PayrollParameters.LEAVE_SENIORITY_YEARS);
         BigDecimal max = p.optional(PayrollParameters.LEAVE_ANNUAL_MAX);
         LocalDate from = b.accrualFrom();
-        LocalDate periodEnd = LeaveRules.startedPeriodEnd(from, exit);
+        LocalDate periodEnd = startedMonth ? LeaveRules.startedPeriodEnd(from, exit) : exit;
         BigDecimal started = LeaveRules.accrued(from, periodEnd, e.seniorityStart(), perMonth, senDays, senYears.intValue(), max)
                 .subtract(b.accrued());
         BigDecimal owed = b.balance().add(b.planned()).add(started);
@@ -982,7 +999,9 @@ public class HrLeaveService {
         BigDecimal cap = LeaveRules.accrued(from.isAfter(window) ? from : window, periodEnd, e.seniorityStart(), perMonth, senDays,
                 senYears.intValue(), max);
         if (!from.isBefore(window)) cap = cap.add(b.opening()); // an opening balance dated in the window counts in full
-        return owed.min(cap).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal days = owed.min(cap).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal beyond = owed.max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP).subtract(days).max(BigDecimal.ZERO);
+        return new Owed(days, beyond);
     }
 
     // ── Helpers ──

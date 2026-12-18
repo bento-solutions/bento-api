@@ -182,4 +182,48 @@ class PayrollAuditFlowTest extends IntegrationTestBase {
         json(delete("/ledger/cutoff?date=" + date), token, null, 200);
         assertThat(json(get("/ledger/cutoff?date=" + date), token, null, 200).has("entryId")).isFalse();
     }
+
+    /**
+     * Long service with no leave history: the cut-off accrues the days a leaver would be paid (art. 251 limit), not the
+     * balance since 2010. By hand: the right is 18 days a year + 1.5 per 5 years of service, so 21 in 2024 (14 years) and
+     * 22.5 in 2025 and 2026: 21 + 45 = 66 days in the window, against 337.50 since the hire (5 × 18 + 5 × 19.5 + 5 × 21
+     * + 2 × 22.5), 271.50 left out. Per day 7 800 × 1.15 (16 years: 15 %) / 26 = 345.00: 22 770.00, not 116 437.50.
+     */
+    @Test
+    void longServiceAccrualUsesTheLeaverLimit() throws Exception {
+        testParametersForDecember2026();
+        String token = signUpAndLogin();
+        json(put("/payroll-settings"), token, "{\"mode\": \"CALCULATED\"}", 200);
+        json(post("/employees"), token, """
+                {"firstName": "Omar", "lastName": "Tazi", "hireDate": "2010-01-01", "monthlyGross": 7800}
+                """, 201);
+        json(post("/employees"), token, """
+                {"firstName": "Nadia", "lastName": "Tazi", "hireDate": "2010-01-01", "exitDate": "2026-12-31", "monthlyGross": 7800}
+                """, 201);
+        json(post("/employees"), token, """
+                {"firstName": "Sara", "lastName": "Idrissi", "hireDate": "2026-01-01", "contractType": "INTERN", "monthlyGross": 3000}
+                """, 201);
+
+        // The twin who leaves on 31 December is paid the same 66 days.
+        String id = json(post("/payroll-calcs"), token, "{\"period\": \"2026-12\"}", 201).get("id").asText();
+        JsonNode n = slipOf(json(get("/payroll-calcs/" + id), token, null, 200), "Nadia Tazi");
+        assertThat(n.get("leavePayoutDays").decimalValue()).isEqualByComparingTo("66");
+        assertThat(line(n, "LEAVE_PAYOUT")).isEqualByComparingTo("22770.00");
+
+        // The cut-off: Omar 66 days → 22 770.00; the intern 12 × 1.5 = 18 days at 3 000 / 26 → 2 076.92.
+        json(put("/payroll-settings/parameters/YEAR_END_BONUS_MONTHS"), token,
+                "{\"value\": 1, \"effectiveFrom\": \"2026-01-01\", \"reason\": \"13e mois du contrat\"}", 200);
+        JsonNode proposals = json(get("/ledger/cutoff/proposals?date=2026-12-31"), token, null, 200);
+        Map<String, JsonNode> pay = new HashMap<>();
+        proposals.get("pay").forEach(p -> pay.put(p.get("key").asText(), p));
+        JsonNode leave = pay.get("PAYROLL:LEAVE");
+        assertThat(leave.get("base").decimalValue()).isEqualByComparingTo("24846.92");
+        assertThat(leave.get("label").asText()).contains("84.00 j, 2 salarié(s)", "271.50 j au-delà", "art. 251", "1 salarié(s)");
+        // The 13th month leaves the intern out and says what it deducts: Omar's full year, 7 800.00.
+        JsonNode bonus = pay.get("PAYROLL:YEAR_END_BONUS");
+        assertThat(bonus.get("base").decimalValue()).isEqualByComparingTo("7800.00");
+        assertThat(bonus.get("label").asText()).contains("1 salarié(s), 1 stagiaire(s) exclu(s)", "prime ponctuelle");
+        assertThat(bonus.get("label").asText().length()).isLessThanOrEqualTo(255);
+        assertThat(leave.get("label").asText().length()).isLessThanOrEqualTo(255);
+    }
 }
