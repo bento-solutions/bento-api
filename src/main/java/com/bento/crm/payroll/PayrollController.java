@@ -16,40 +16,43 @@ import java.util.UUID;
 @Tag(name = "Payroll")
 public class PayrollController {
 
-    private static final String READ = "hasAuthority('LEDGER_READ')";
-    private static final String WRITE = "hasAuthority('LEDGER_WRITE')";
+    private static final String READ = "hasAuthority('PAYROLL_READ')";
+    private static final String WRITE = "hasAuthority('PAYROLL_WRITE')";
+    /** Employee records belong to HR; payroll reads them. */
+    private static final String EMPLOYEE_READ = "hasAnyAuthority('HR_READ', 'PAYROLL_READ')";
+    private static final String EMPLOYEE_WRITE = "hasAuthority('HR_WRITE')";
 
     private final EmployeeService employees;
     private final PayrollRunService runs;
     private final PayrollCalculator calculator;
 
     @GetMapping("/employees")
-    @PreAuthorize(READ)
+    @PreAuthorize(EMPLOYEE_READ)
     public List<PayrollDtos.Employee> employees() {
         return employees.list();
     }
 
     @GetMapping("/employees/{id}")
-    @PreAuthorize(READ)
+    @PreAuthorize(EMPLOYEE_READ)
     public PayrollDtos.Employee employee(@PathVariable UUID id) {
         return employees.get(id);
     }
 
     @PostMapping("/employees")
-    @PreAuthorize(WRITE)
+    @PreAuthorize(EMPLOYEE_WRITE)
     @ResponseStatus(HttpStatus.CREATED)
     public PayrollDtos.Employee createEmployee(@Valid @RequestBody PayrollDtos.EmployeeRequest r) {
         return employees.save(null, r);
     }
 
     @PutMapping("/employees/{id}")
-    @PreAuthorize(WRITE)
+    @PreAuthorize(EMPLOYEE_WRITE)
     public PayrollDtos.Employee updateEmployee(@PathVariable UUID id, @Valid @RequestBody PayrollDtos.EmployeeRequest r) {
         return employees.save(id, r);
     }
 
     @DeleteMapping("/employees/{id}")
-    @PreAuthorize(WRITE)
+    @PreAuthorize(EMPLOYEE_WRITE)
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deleteEmployee(@PathVariable UUID id) {
         employees.delete(id);

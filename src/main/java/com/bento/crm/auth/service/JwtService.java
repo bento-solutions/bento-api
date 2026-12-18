@@ -34,7 +34,11 @@ public class JwtService {
     private final JwtProperties jwtProperties;
 
     public String generateAccessToken(UUID userId, UUID organizationId, UserRole role) {
-        Set<Permission> permissions = Permission.forRole(role);
+        return generateAccessToken(userId, organizationId, role, Permission.forRole(role));
+    }
+
+    /** An access token carrying the given permissions: the user's job role and access roles (AccessService). */
+    public String generateAccessToken(UUID userId, UUID organizationId, UserRole role, Set<Permission> permissions) {
 
         return Jwts.builder()
                 .setSubject(userId.toString())

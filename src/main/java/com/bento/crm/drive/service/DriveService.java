@@ -61,18 +61,26 @@ public class DriveService {
     public static final String BANK_STATEMENTS = "BANK_STATEMENTS";
     public static final String CLIENTS = "CLIENTS";
     public static final String RECEIVED = "RECEIVED";
+    /** Employees' documents (HR): one folder each under "Salariés", for users with the HR (ledger) rights. */
+    public static final String EMPLOYEES = "EMPLOYEES";
+    /** Recruitment (HR): one folder per opening under "Recrutement", holding its description and the candidates' CVs. */
+    public static final String RECRUITMENT = "RECRUITMENT";
+    private static final String HR_AUTHORITY = "HR_READ";
 
     /** Which authority lets a user see files attached to each kind of record. */
-    private static final Map<String, String> OWNER_AUTHORITY = Map.of(
-            "INVOICE", "INVOICES_READ",
-            "EXPENSE", "PAYMENTS_READ",
-            "EXPENSE_REPORT", "PAYMENTS_READ",
-            "DEAL", "DEALS_READ",
-            "PROPOSAL", "PROPOSALS_READ",
-            "PURCHASE_ORDER", "PURCHASE_ORDERS_READ",
-            "TICKET", "TICKETS_READ",
-            "PARTNER", "PARTNERS_READ",
-            "INBOUND_DOCUMENT", "INVOICES_READ");
+    private static final Map<String, String> OWNER_AUTHORITY = Map.ofEntries(
+            Map.entry("INVOICE", "INVOICES_READ"),
+            Map.entry("EXPENSE", "PAYMENTS_READ"),
+            Map.entry("EXPENSE_REPORT", "PAYMENTS_READ"),
+            Map.entry("DEAL", "DEALS_READ"),
+            Map.entry("PROPOSAL", "PROPOSALS_READ"),
+            Map.entry("PURCHASE_ORDER", "PURCHASE_ORDERS_READ"),
+            Map.entry("TICKET", "TICKETS_READ"),
+            Map.entry("PARTNER", "PARTNERS_READ"),
+            Map.entry("INBOUND_DOCUMENT", "INVOICES_READ"),
+            Map.entry("EMPLOYEE", HR_AUTHORITY),
+            // CVs and job descriptions (HR plan step 6)
+            Map.entry("RECRUITMENT", HR_AUTHORITY));
 
     private static final int MAX_TAGS = 20;
     private static final SecureRandom RANDOM = new SecureRandom();
@@ -362,6 +370,20 @@ public class DriveService {
                 .orElseThrow(() -> new ResourceNotFoundException("Partner not found"));
         DriveFolder clients = systemFolder(orgId, CLIENTS, null);
         return ensure(orgId, "PARTNER:" + partnerId, displayName(partner), clients.getId(), null, partnerId);
+    }
+
+    /** An employee's own folder under "Salariés", created on first use; only HR users see it. */
+    @Transactional
+    public DriveFolder employeeFolder(UUID orgId, UUID employeeId, String employeeName) {
+        DriveFolder root = ensure(orgId, EMPLOYEES, "Salariés", null, HR_AUTHORITY, null);
+        return ensure(orgId, "EMPLOYEE:" + employeeId, employeeName, root.getId(), HR_AUTHORITY, null);
+    }
+
+    /** An opening's folder under "Recrutement", created on first use; only HR users see it. */
+    @Transactional
+    public DriveFolder openingFolder(UUID orgId, UUID openingId, String title) {
+        DriveFolder root = ensure(orgId, RECRUITMENT, "Recrutement", null, HR_AUTHORITY, null);
+        return ensure(orgId, "OPENING:" + openingId, title, root.getId(), HR_AUTHORITY, null);
     }
 
     private DriveFolder monthFolder(UUID orgId, DriveFolder parent, YearMonth month) {

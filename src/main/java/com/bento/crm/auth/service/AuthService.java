@@ -57,6 +57,10 @@ public class AuthService {
     private final JwtService jwtService;
     private final PasswordEncoder passwordEncoder;
     private final UserMapper userMapper;
+    private final com.bento.crm.access.AccessService accessService;
+    /** A provider: the payroll services sit above auth, so this stays out of the start-up graph. */
+    private final org.springframework.beans.factory.ObjectProvider<com.bento.crm.payroll.HrTimeService> hrTime;
+    private final org.springframework.beans.factory.ObjectProvider<com.bento.crm.payroll.RecruitmentService> recruitment;
 
     @Value("${JWT_ACCESS_TOKEN_EXPIRY:900000}")
     private long accessTokenExpiryMs;
@@ -253,7 +257,11 @@ public class AuthService {
     }
 
     private LoginResponse mintTokens(AppUser user, UUID replacedTokenId) {
-        String accessToken = jwtService.generateAccessToken(user.getId(), user.getOrganizationId(), user.getRole());
+        // HR step 4: an employee invited from their profile is linked to it (Employee job role) at their first sign-in.
+        accessService.claimInvitedEmployee(user.getOrganizationId(), user.getId());
+        java.util.Set<com.bento.crm.common.model.Permission> permissions =
+                accessService.permissions(user.getOrganizationId(), user.getId(), user.getRole());
+        String accessToken = jwtService.generateAccessToken(user.getId(), user.getOrganizationId(), user.getRole(), permissions);
         String refreshTokenValue = jwtService.generateRefreshToken(user.getId(), user.getOrganizationId());
 
         RefreshToken refreshToken = RefreshToken.builder()
@@ -265,6 +273,10 @@ public class AuthService {
         refreshTokenRepository.save(refreshToken);
 
         UserResponseDto userDto = userMapper.toResponseDto(user);
+        userDto.setAuthorities(permissions.stream().map(com.bento.crm.common.model.Permission::getAuthority).sorted().toList());
+        userDto.setJobRole(accessService.jobRoleCode(user.getOrganizationId(), user.getId()));
+        userDto.setTeamManager(hrTime.getObject().managesTeam(user.getOrganizationId(), user.getId()));
+        userDto.setHiringManager(recruitment.getObject().followsOpenings(user.getOrganizationId(), user.getId()));
 
         return LoginResponse.builder()
                 .accessToken(accessToken)

@@ -113,6 +113,22 @@ public enum Permission {
     LEDGER_WRITE("LEDGER_WRITE"),
     LEDGER_CLOSE("LEDGER_CLOSE"),
 
+    // Payroll settings: overriding Bento's legal payroll rates for the organization (each change is kept with
+    // who, when, old and new value), commission rates and the account of each pay element. Everyone with
+    // LEDGER_READ sees them read-only.
+    PAYROLL_SETTINGS_WRITE("PAYROLL_SETTINGS_WRITE"),
+
+    // HR: employee records, the org chart, grades, leave, sick leave and employee documents.
+    HR_READ("HR_READ"),
+    HR_WRITE("HR_WRITE"),
+    // Payroll: monthly runs, variables, payslips. Validating a month posts its journal entry.
+    PAYROLL_READ("PAYROLL_READ"),
+    PAYROLL_WRITE("PAYROLL_WRITE"),
+    // Self-service: an employee's own timesheet, leave and payslips. Their own data only.
+    SELF_SERVICE("SELF_SERVICE"),
+    // Access management: giving users a job role and access roles, and defining job roles.
+    ACCESS_MANAGE("ACCESS_MANAGE"),
+
     // Personal API tokens (for AI agents and integrations).
     API_TOKENS_MANAGE("API_TOKENS_MANAGE"),
 
@@ -141,7 +157,8 @@ public enum Permission {
                     FILES_READ, FILES_WRITE,
                     ANALYTICS_READ,
                     WHATSAPP_READ, WHATSAPP_READ_ALL, WHATSAPP_SEND, WHATSAPP_DRAFT, WHATSAPP_ADMIN,
-                    LEDGER_READ, LEDGER_WRITE, LEDGER_CLOSE,
+                    LEDGER_READ, LEDGER_WRITE, LEDGER_CLOSE, PAYROLL_SETTINGS_WRITE,
+                    HR_READ, HR_WRITE, PAYROLL_READ, PAYROLL_WRITE, SELF_SERVICE, ACCESS_MANAGE,
                     API_TOKENS_MANAGE,
                     ADMIN_ACCESS
             );
@@ -162,7 +179,7 @@ public enum Permission {
                     FILES_READ, FILES_WRITE,
                     ANALYTICS_READ,
                     WHATSAPP_READ, WHATSAPP_READ_ALL, WHATSAPP_SEND, WHATSAPP_DRAFT,
-                    LEDGER_READ, LEDGER_WRITE,
+                    LEDGER_READ, LEDGER_WRITE, SELF_SERVICE,
                     API_TOKENS_MANAGE
             );
             case SALESPERSON -> Set.of(
@@ -174,7 +191,7 @@ public enum Permission {
                     GROUPS_READ,
                     FILES_READ, FILES_WRITE,
                     ANALYTICS_READ,
-                    WHATSAPP_READ, WHATSAPP_SEND, WHATSAPP_DRAFT,
+                    WHATSAPP_READ, WHATSAPP_SEND, WHATSAPP_DRAFT, SELF_SERVICE,
                     API_TOKENS_MANAGE
             );
             case SUPPORT -> Set.of(
@@ -184,7 +201,7 @@ public enum Permission {
                     GROUPS_READ,
                     FILES_READ, FILES_WRITE,
                     ANALYTICS_READ,
-                    WHATSAPP_READ, WHATSAPP_SEND, WHATSAPP_DRAFT,
+                    WHATSAPP_READ, WHATSAPP_SEND, WHATSAPP_DRAFT, SELF_SERVICE,
                     API_TOKENS_MANAGE
             );
             case VIEWER -> Set.of(
@@ -192,7 +209,7 @@ public enum Permission {
                     TICKETS_READ, TASKS_READ, GROUPS_READ,
                     FILES_READ,
                     ANALYTICS_READ,
-                    WHATSAPP_READ
+                    WHATSAPP_READ, SELF_SERVICE
             );
         };
     }
