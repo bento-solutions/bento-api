@@ -48,6 +48,11 @@ public class RateLimitConfig {
                 .build());
     }
 
+    /** Each transcription is paid for, and nobody speaks more commands than this in a minute. */
+    public Bucket resolveTranscriptionBucket(String userId) {
+        return bucketFor("transcription:" + userId, 30, Duration.ofMinutes(1));
+    }
+
     /**
      * Token refresh gets its own per-IP budget so a burst of ordinary calls can never starve it:
      * a refused refresh leaves the client with an expired session.

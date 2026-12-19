@@ -56,6 +56,16 @@ class RateLimitFilterTest {
         assertEquals(200, send("/api/v1/auth/refresh", null));
     }
 
+    @Test
+    void transcriptionHasItsOwnLowerBudgetPerUser() throws Exception {
+        for (int i = 0; i < 30; i++) {
+            assertEquals(200, send("/api/v1/assistant/voice/transcribe", "token-alice"));
+        }
+        assertEquals(429, send("/api/v1/assistant/voice/transcribe", "token-alice"));
+        assertEquals(200, send("/api/v1/assistant/voice/transcribe", "token-bob"));
+        assertEquals(200, send("/api/v1/tasks", "token-alice"));
+    }
+
     private int send(String path, String bearer) throws Exception {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
         request.setRemoteAddr(OFFICE_IP);

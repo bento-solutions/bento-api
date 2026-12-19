@@ -156,7 +156,11 @@ public class VoiceAssistantService {
     public enum Access { READY, NOT_SET_UP, OFF, NOT_ALLOWED, BUDGET_REACHED }
 
     public Access access(Caller caller) {
-        if (!model.configured()) return Access.NOT_SET_UP;
+        return model.configured() ? permission(caller) : Access.NOT_SET_UP;
+    }
+
+    /** What the organization's settings allow this person, whichever AI provider the request needs. */
+    Access permission(Caller caller) {
         VoiceAssistantStore.Settings settings = store.settings(caller.organizationId());
         if (!settings.enabled()) return Access.OFF;
         if (!settings.userIds().contains(caller.userId())) return Access.NOT_ALLOWED;
@@ -165,7 +169,11 @@ public class VoiceAssistantService {
     }
 
     private void requireAccess(Caller caller) {
-        switch (access(caller)) {
+        require(access(caller));
+    }
+
+    static void require(Access access) {
+        switch (access) {
             case READY -> { }
             case NOT_SET_UP -> throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "The voice assistant is not set up on this server");
             case OFF -> throw new ResponseStatusException(HttpStatus.FORBIDDEN, "The voice assistant is switched off for this organization");
