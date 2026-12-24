@@ -521,7 +521,7 @@ public class HrTimeService {
         if (email == null) email = jdbc.queryForObject("SELECT email FROM employee WHERE id = ?", String.class, employeeId);
         if (blank(email) == null) throw new IllegalArgumentException("Give the employee's email address");
         String lang = r == null || r.language() == null ? "fr" : r.language();
-        InvitationResponse inv = invitations.invite(new CreateInvitationRequest(email.trim(), "VIEWER", null, e.name(), e.jobTitle(), lang));
+        InvitationResponse inv = invitations.inviteEmployee(new CreateInvitationRequest(email.trim(), "VIEWER", null, e.name(), e.jobTitle(), lang));
         jdbc.update("UPDATE employee SET invitation_id = ?, updated_at = now() WHERE id = ?", inv.getId(), employeeId);
         return account(employeeId);
     }

@@ -65,11 +65,27 @@ public class InvitationService {
     private final AuthService authService;
     private final AccountService accountService;
     private final EntityManager entityManager;
+    private final com.bento.crm.access.AccessService accessService;
 
     // ---------------------------------------------------------------- admin side
 
+    /** An admin's invitation: the role may not carry rights the inviter doesn't hold. */
     @Transactional
     public InvitationResponse invite(CreateInvitationRequest request) {
+        accessService.guardRoleGrant(UserRole.valueOf(request.getRole()));
+        return create(request, UserRole.valueOf(request.getRole()));
+    }
+
+    /**
+     * HR's invitation from an employee's profile (HR_WRITE, not USERS_WRITE): always the lowest role, whatever the
+     * request says, and the Employee job role (self-service only) once they sign in.
+     */
+    @Transactional
+    public InvitationResponse inviteEmployee(CreateInvitationRequest request) {
+        return create(request, UserRole.VIEWER);
+    }
+
+    private InvitationResponse create(CreateInvitationRequest request, UserRole role) {
         UUID orgId = TenantContext.getCurrentOrganizationId();
         String email = normalizeEmail(request.getEmail());
 
@@ -96,7 +112,7 @@ public class InvitationService {
         String shareToken = generateToken();
         UserInvitation invitation = UserInvitation.builder()
                 .email(email)
-                .role(UserRole.valueOf(request.getRole()))
+                .role(role)
                 .teamId(teamId)
                 .displayName(blankToNull(request.getDisplayName()))
                 .jobTitle(blankToNull(request.getJobTitle()))
@@ -192,13 +208,16 @@ public class InvitationService {
             throw new IllegalStateException("Only a pending invitation can be edited");
         }
 
+        UserRole role = UserRole.valueOf(request.getRole());
+        if (role != invitation.getRole()) accessService.guardRoleGrant(role);
+
         UUID teamId = parseUuid(request.getTeamId());
         if (teamId != null) {
             teamRepository.findByOrganizationIdAndId(orgId, teamId)
                     .orElseThrow(() -> new ResourceNotFoundException("Selected team does not exist in this organization"));
         }
 
-        invitation.setRole(UserRole.valueOf(request.getRole()));
+        invitation.setRole(role);
         invitation.setTeamId(teamId);
         invitation.setDisplayName(blankToNull(request.getDisplayName()));
         invitation.setJobTitle(blankToNull(request.getJobTitle()));

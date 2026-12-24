@@ -272,6 +272,20 @@ public class AccessService {
 
     // ── Guards ──
 
+    /** Inviting someone with a Bento role: it may not grant a right the inviter doesn't hold. */
+    public void guardRoleGrant(UserRole role) {
+        guardGrant(Permission.forRole(role));
+    }
+
+    /** Changing a user's Bento role: neither to a role with rights the actor doesn't hold, nor of a user who has more. */
+    public void guardRoleChange(UUID userId, UserRole newRole) {
+        Row target = find(users(org(), false), userId);
+        if (target.role == newRole) return; // the user form sends the role with every edit
+        guardGrant(Permission.forRole(target.role));
+        guardGrant(target.permissions());
+        guardGrant(Permission.forRole(newRole));
+    }
+
     private void guardTarget(UUID me, Row target) {
         if (target.id.equals(me)) throw new AccessDeniedException("You can't change your own access");
         if (!actorAuthorities().containsAll(names(target.permissions()))) {

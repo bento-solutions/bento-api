@@ -73,6 +73,8 @@ class InvitationServiceTest {
     private EntityManager entityManager;
     @Mock
     private Session session;
+    @Mock
+    private com.bento.crm.access.AccessService accessService;
 
     @InjectMocks
     private InvitationService invitationService;

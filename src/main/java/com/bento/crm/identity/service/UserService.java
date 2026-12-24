@@ -26,6 +26,7 @@ public class UserService {
     private final AppUserRepository userRepository;
     private final com.bento.crm.identity.repository.RefreshTokenRepository refreshTokenRepository;
     private final UserMapper userMapper;
+    private final com.bento.crm.access.AccessService accessService;
 
     public UserResponseDto getUserById(UUID userId) {
         UUID orgId = TenantContext.getCurrentOrganizationId();
@@ -41,6 +42,7 @@ public class UserService {
                 .orElseThrow(() -> new ResourceNotFoundException("User not found"));
 
         UserRole newRole = request.getRole() != null ? UserRole.valueOf(request.getRole()) : null;
+        if (newRole != null) accessService.guardRoleChange(userId, newRole);
         // Check before changing anything: a change made first is flushed by the lock query, which
         // would lock this admin's row ahead of the others and let two self-demotions deadlock.
         if (newRole != null && newRole != UserRole.ADMIN) {

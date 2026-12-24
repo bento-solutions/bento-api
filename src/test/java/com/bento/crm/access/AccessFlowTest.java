@@ -17,6 +17,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 
@@ -193,5 +194,36 @@ class AccessFlowTest extends IntegrationTestBase {
         json(put("/access/job-roles/" + chief.get("id").asText()), chiefToken,
                 "{\"name\": \"Chief\", \"accessRoles\": [\"SELF_SERVICE\", \"HR\"]}", 409);
         assertThat(status(get("/access"), reissue(chiefUser))).isEqualTo(200);
+    }
+
+    @Test
+    void theBentoRoleCannotBeUsedToGrantRightsTheActorLacks() throws Exception {
+        String admin = signUpAndLogin();
+        UUID adminId = userIdOf(admin);
+        JsonNode desk = json(post("/access/job-roles"), admin,
+                "{\"name\": \"Access desk\", \"accessRoles\": [\"SELF_SERVICE\", \"USERS_AND_ACCESS\"]}", 201);
+        String deskUser = tokenForNewUser(orgIdOf(admin), UserRole.VIEWER);
+        json(put("/access/users/" + userIdOf(deskUser)), admin, assign(desk.get("id").asText(), List.of(), List.of()), 200);
+        String deskToken = reissue(deskUser);
+        String clerk = tokenForNewUser(orgIdOf(admin), UserRole.VIEWER);
+
+        // USERS_WRITE alone makes no one an admin (themselves included), and takes no role from the admin.
+        json(patch("/users/" + userIdOf(clerk)), deskToken, "{\"display_name\": \"Clerk\", \"role\": \"ADMIN\"}", 403);
+        json(patch("/users/" + userIdOf(deskUser)), deskToken, "{\"display_name\": \"Desk\", \"role\": \"ADMIN\"}", 403);
+        json(patch("/users/" + adminId), deskToken, "{\"display_name\": \"Admin\", \"role\": \"VIEWER\"}", 403);
+        // Editing a user without changing their role still works.
+        assertThat(json(patch("/users/" + userIdOf(clerk)), deskToken, "{\"display_name\": \"Clerk\", \"role\": \"VIEWER\"}", 200)
+                .get("role").asText()).isEqualTo("VIEWER");
+
+        // The same for invitations, sent or edited.
+        String email = "invited-" + UUID.randomUUID() + "@example.com";
+        json(post("/invitations"), deskToken, "{\"email\": \"" + email + "\", \"role\": \"ADMIN\"}", 403);
+        String invitation = json(post("/invitations"), admin, "{\"email\": \"" + email + "\", \"role\": \"VIEWER\"}", 201).get("id").asText();
+        json(patch("/invitations/" + invitation), deskToken, "{\"email\": \"" + email + "\", \"role\": \"ADMIN\"}", 403);
+        json(patch("/invitations/" + invitation), deskToken, "{\"email\": \"" + email + "\", \"role\": \"VIEWER\"}", 200);
+
+        // An admin still does all of it.
+        json(patch("/users/" + userIdOf(clerk)), admin, "{\"display_name\": \"Clerk\", \"role\": \"MANAGER\"}", 200);
+        json(patch("/invitations/" + invitation), admin, "{\"email\": \"" + email + "\", \"role\": \"ADMIN\"}", 200);
     }
 }
