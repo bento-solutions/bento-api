@@ -39,9 +39,11 @@ public class EmployeeService {
         return TenantContext.getCurrentOrganizationId();
     }
 
+    /** Every employee, for lists and pickers (REST and MCP). Bank details, address and insurance number: only on {@link #get}. */
     public List<PayrollDtos.Employee> list() {
         Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), null);
-        Map<UUID, HrDtos.Profile> profiles = hr.profiles(org(), null);
+        Map<UUID, HrDtos.Profile> profiles = new HashMap<>(hr.profiles(org(), null));
+        profiles.replaceAll((id, p) -> p.withoutPrivateDetails());
         return jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.deleted_at IS NULL ORDER BY e.last_name, e.first_name",
                 (rs, i) -> map(rs, LocalDate.now(), allowances, profiles), org());
     }

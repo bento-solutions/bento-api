@@ -40,7 +40,15 @@ public final class HrDtos {
                           String orgUnitName, List<String> orgUnitPath, UUID managerId, String managerName, String workMode,
                           Integer remoteDays, String housing, BigDecimal housingAmount, Bracket bracket,
                           BigDecimal bracketPosition, String bracketStatus, CareerEvent plannedPromotion,
-                          String timeBasis, String schedule) {}
+                          String timeBasis, String schedule) {
+
+        /** For the employee list: no bank details, home address or insurance number (only the single employee has them). */
+        public Profile withoutPrivateDetails() {
+            return new Profile(null, null, null, weeklyHours, insuranceProvider, null, gradeId, gradeCode, gradeName, orgUnitId,
+                    orgUnitName, orgUnitPath, managerId, managerName, workMode, remoteDays, housing, housingAmount, bracket,
+                    bracketPosition, bracketStatus, plannedPromotion, timeBasis, schedule);
+        }
+    }
 
     // ── Org chart ──
 

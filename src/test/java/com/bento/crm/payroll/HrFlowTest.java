@@ -247,6 +247,14 @@ class HrFlowTest extends IntegrationTestBase {
                 "{\"orgUnitId\": \"" + dg + "\", \"housing\": \"BENEFIT\", \"housingAmount\": 2000}"), 201).get("id").asText();
         JsonNode k = json(get("/employees/" + karim), token, null, 200);
         assertThat(k.get("profile").get("rib").asText()).isEqualTo("011780000012345678901234");
+        // The list (every employee at once) carries no bank details, address or insurance number.
+        JsonNode listed = null;
+        for (JsonNode e : json(get("/employees"), token, null, 200)) if (e.get("id").equals(k.get("id"))) listed = e;
+        assertThat(listed.get("profile").get("weeklyHours").decimalValue()).isEqualByComparingTo("44");
+        for (String field : List.of("rib", "bankName", "address", "insuranceNumber")) {
+            assertThat(k.get("profile").hasNonNull(field)).as(field).isTrue();
+            assertThat(listed.get("profile").has(field)).as(field + " in the list").isFalse();
+        }
         assertThat(k.get("profile").get("remoteDays").asInt()).isEqualTo(2);
         assertThat(k.get("costCenterId").asText()).isEqualTo(com);
 
