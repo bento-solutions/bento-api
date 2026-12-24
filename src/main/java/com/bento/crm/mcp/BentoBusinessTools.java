@@ -571,7 +571,7 @@ public class BentoBusinessTools {
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
     public List<PayrollDtos.Employee> listEmployees(McpTransportContext context) {
         ApiTokenPrincipal caller = McpCaller.require(context, "payroll:read", "payroll:write");
-        return runner.read(caller, employeeService::list, "LEDGER_READ");
+        return runner.read(caller, employeeService::list, "HR_READ", "PAYROLL_READ");
     }
 
     @McpTool(name = "payroll_list_runs",
@@ -580,7 +580,7 @@ public class BentoBusinessTools {
     public List<PayrollDtos.Run> listRuns(McpTransportContext context,
                                           @McpToolParam(required = false, description = "Only this year") Integer year) {
         ApiTokenPrincipal caller = McpCaller.require(context, "payroll:read", "payroll:write");
-        return runner.read(caller, () -> payrollRunService.list(year), "LEDGER_READ");
+        return runner.read(caller, () -> payrollRunService.list(year), "PAYROLL_READ");
     }
 
     @McpTool(name = "payroll_compute",
@@ -591,7 +591,7 @@ public class BentoBusinessTools {
                                                   @McpToolParam(description = "Month, YYYY-MM") String period) {
         ApiTokenPrincipal caller = McpCaller.require(context, "payroll:read", "payroll:write");
         String month = period(period);
-        return runner.read(caller, () -> payrollCalculator.compute(month), "LEDGER_READ");
+        return runner.read(caller, () -> payrollCalculator.compute(month), "PAYROLL_READ");
     }
 
     @McpTool(name = "payroll_save_run",

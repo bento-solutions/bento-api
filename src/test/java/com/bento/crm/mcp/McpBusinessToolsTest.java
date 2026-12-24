@@ -242,6 +242,26 @@ class McpBusinessToolsTest extends IntegrationTestBase {
         assertThat(again.toString()).contains("already saved");
     }
 
+    @Test
+    void anOldPayrollTokenOfALedgerOnlyUserReadsNoSalary() throws Exception {
+        String admin = signUpAndLogin();
+        // A manager reads the ledger, not the payroll or HR. Their token dates from when the ledger right granted the scope.
+        String manager = tokenForNewUser(orgIdOf(admin), UserRole.MANAGER);
+        String agent = token(manager, "[\"ledger:read\"]");
+        assertThat(jdbc.update("UPDATE api_token SET scopes = '[\"payroll:read\"]'::jsonb WHERE user_id = ?", userIdOf(manager))).isEqualTo(1);
+
+        assertThat(result(call(agent, "ledger_trial_balance", "{}")).path("isError").asBoolean(false)).isFalse();
+        for (String[] c : List.of(
+                new String[]{"payroll_list_employees", "{}"},
+                new String[]{"payroll_list_runs", "{}"},
+                new String[]{"payroll_compute", "{\"period\": \"2026-11\"}"})) {
+            JsonNode r = result(call(agent, c[0], c[1]));
+            assertThat(r.path("isError").asBoolean()).as(c[0] + ": " + r).isTrue();
+            assertThat(r.toString()).as(c[0]).contains("PAYROLL_READ");
+        }
+        mockMvc.perform(get("/employees").header("Authorization", "Bearer " + agent)).andExpect(status().isForbidden());
+    }
+
     // --- helpers -------------------------------------------------------------------------------
 
     private ResultActions rpc(String bearer, String method, String params) throws Exception {
