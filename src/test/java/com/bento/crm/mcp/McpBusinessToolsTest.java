@@ -223,6 +223,25 @@ class McpBusinessToolsTest extends IntegrationTestBase {
         assertThat(write.toString()).contains("ledger:write");
     }
 
+    @Test
+    void aPayrollWriteTokenSavesTheMonthAndPostsItsEntry() throws Exception {
+        String jwt = signUpAndLogin();
+        mockMvc.perform(post("/employees").header("Authorization", "Bearer " + jwt).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"firstName\": \"Leila\", \"lastName\": \"Amrani\", \"hireDate\": \"2024-01-01\", \"monthlyGross\": 9000}"))
+                .andExpect(status().isCreated());
+        String agent = token(jwt, "[\"payroll:write\"]");
+
+        String run = text(call(agent, "payroll_save_run", "{\"period\": \"2026-11\"}"));
+        assertThat((String) JsonPath.read(run, "$.period")).isEqualTo("2026-11");
+        assertThat(JsonPath.read(run, "$.grossSalaries").toString()).startsWith("9000");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM ledger_entry WHERE organization_id = ? AND source_type = 'PAYROLL'",
+                Integer.class, orgIdOf(jwt))).isEqualTo(1);
+
+        JsonNode again = result(call(agent, "payroll_save_run", "{\"period\": \"2026-11\"}"));
+        assertThat(again.path("isError").asBoolean()).isTrue();
+        assertThat(again.toString()).contains("already saved");
+    }
+
     // --- helpers -------------------------------------------------------------------------------
 
     private ResultActions rpc(String bearer, String method, String params) throws Exception {

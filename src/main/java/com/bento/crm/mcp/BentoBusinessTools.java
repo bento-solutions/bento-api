@@ -620,7 +620,7 @@ public class BentoBusinessTools {
             return payrollRunService.save(null, new PayrollDtos.RunRequest(month,
                     d != null ? d : YearMonth.parse(month).atEndOfMonth(), c.grossSalaries(), c.employeeSocial(),
                     c.incomeTax(), other, c.employerSocial(), c.costCenterAllocations(), blankToNull(notes)));
-        }, "LEDGER_WRITE");
+        }, "PAYROLL_WRITE");
     }
 
     // --- Ledger, VAT and cash ------------------------------------------------------------------
