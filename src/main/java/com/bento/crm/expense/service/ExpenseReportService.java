@@ -153,21 +153,37 @@ public class ExpenseReportService {
         return view(reports.saveAndFlush(report));
     }
 
-    /** Deletes a DRAFT report never posted, with its lines. A numbered one is cancelled instead. */
+    /**
+     * Deletes a DRAFT or CANCELLED report that never got a number, with its lines and all their files.
+     * It never reached the ledger. A numbered one stays, so the numbering has no unexplained gap.
+     */
     @Transactional
     public void delete(UUID id) {
         UUID orgId = org();
-        ExpenseReport report = draft(orgId, id);
-        if (report.getNumber() != null) {
-            throw new IllegalArgumentException("This expense report has a number: cancel it instead");
+        ExpenseReport report = find(orgId, id);
+        boolean cancelled = report.getStatus() == ExpenseReport.Status.CANCELLED;
+        if (!cancelled && report.getStatus() != ExpenseReport.Status.DRAFT) {
+            throw new IllegalArgumentException("Only a draft or cancelled expense report can be deleted");
         }
+        if (report.getNumber() != null) {
+            throw new IllegalArgumentException(cancelled
+                    ? "This expense report has a number: it stays in the list as cancelled, so the numbering has no gap"
+                    : "This expense report has a number: cancel it instead");
+        }
+        List<StoredFile> attached = new ArrayList<>(
+                files.findByOrganizationIdAndOwnerEntityTypeAndOwnerEntityId(orgId, REPORT_FILES, id));
         Instant now = Instant.now();
         for (Expense e : expenses.findReportLines(orgId, id)) {
+            attached.addAll(files.findByOrganizationIdAndOwnerEntityTypeAndOwnerEntityId(orgId, LINE_FILES, e.getId()));
             e.setDeletedAt(now);
             expenses.save(e);
         }
         report.setDeletedAt(now);
-        reports.save(report);
+        reports.saveAndFlush(report);
+        // Last, once the rows are accepted: a file's content does not come back on a rollback.
+        for (StoredFile f : attached) {
+            fileStorage.delete(f.getId());
+        }
     }
 
     @Transactional

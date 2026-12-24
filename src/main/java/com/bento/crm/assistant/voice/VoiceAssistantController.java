@@ -36,8 +36,11 @@ public class VoiceAssistantController {
     private final VoiceAssistantService assistant;
     private final VoiceAssistantStore store;
     private final VoiceModel model;
+    private final VoiceTranscription transcription;
 
-    public VoiceAssistantController(VoiceAssistantService assistant, VoiceAssistantStore store, VoiceModel model) {
+    public VoiceAssistantController(VoiceAssistantService assistant, VoiceAssistantStore store, VoiceModel model,
+                                    VoiceTranscription transcription) {
+        this.transcription = transcription;
         this.assistant = assistant;
         this.store = store;
         this.model = model;
@@ -49,11 +52,27 @@ public class VoiceAssistantController {
     public record SettingsRequest(Boolean enabled, BigDecimal monthlyBudgetUsd, List<UUID> userIds) {
     }
 
-    /** Whether the voice assistant answers me, and why not when it does not. */
+    /**
+     * Whether the voice assistant answers me, and why not when it does not; and whether the server
+     * transcribes my recordings ({@code POST /transcribe}) or the browser has to.
+     */
     @GetMapping("/status")
     @PreAuthorize("isAuthenticated()")
     public Map<String, Object> status() {
-        return Map.of("access", assistant.access(caller()).name());
+        VoiceAssistantService.Caller caller = caller();
+        return Map.of("access", assistant.access(caller).name(), "transcription", transcription.available(caller));
+    }
+
+    /**
+     * What was said in a push-to-talk recording: 16 kHz mono 16-bit little-endian PCM, up to a
+     * minute. The recording is not kept. {@code language} (en or fr) is the one most likely spoken.
+     */
+    @PostMapping(value = "/transcribe", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("isAuthenticated()")
+    public Map<String, Object> transcribe(@org.springframework.web.bind.annotation.RequestPart("file") org.springframework.web.multipart.MultipartFile file,
+                                          @org.springframework.web.bind.annotation.RequestParam(required = false) String language)
+            throws java.io.IOException {
+        return Map.of("text", transcription.transcribe(caller(), file, language));
     }
 
     @PostMapping(value = "/ask", produces = MediaType.TEXT_EVENT_STREAM_VALUE)

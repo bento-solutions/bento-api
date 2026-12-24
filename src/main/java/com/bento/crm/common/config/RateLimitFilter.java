@@ -73,6 +73,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
             return rateLimitConfig.resolveInvitationBucket(clientIp);
         }
         String userId = authenticatedUserId(request);
+        if (userId != null && path.endsWith("/assistant/voice/transcribe")) {
+            return rateLimitConfig.resolveTranscriptionBucket(userId);
+        }
         return userId != null ? rateLimitConfig.resolveUserBucket(userId) : rateLimitConfig.resolveBucket(clientIp);
     }
 
