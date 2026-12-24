@@ -116,6 +116,25 @@ class PayrollEngineFlowTest extends IntegrationTestBase {
         assertThat(sheet.get("scales").toString()).contains("IR_ANNUAL").contains("73-I");
     }
 
+    /** V74: 2027's family deduction is known only second-hand, so it waits for a value; 2026 and the rest don't change. */
+    @Test
+    void theFamilyDeductionOf2027IsToVerifyAndOnlyFrom2027() throws Exception {
+        String token = signUpAndLogin();
+        Map<String, JsonNode> y2026 = new HashMap<>();
+        Map<String, JsonNode> y2027 = new HashMap<>();
+        json(get("/payroll-parameters?date=2026-12-31"), token, null, 200).get("parameters").forEach(p -> y2026.put(p.get("code").asText(), p));
+        json(get("/payroll-parameters?date=2027-01-01"), token, null, 200).get("parameters").forEach(p -> y2027.put(p.get("code").asText(), p));
+        assertThat(y2026.get("FAMILY_DEDUCTION_PER_DEPENDANT").get("value").decimalValue()).isEqualByComparingTo("600");
+        assertThat(y2026.get("FAMILY_DEDUCTION_MAX").get("value").decimalValue()).isEqualByComparingTo("3600");
+        for (Map.Entry<String, String> e : Map.of("FAMILY_DEDUCTION_PER_DEPENDANT", "700 DH", "FAMILY_DEDUCTION_MAX", "4 200 DH").entrySet()) {
+            JsonNode p = y2027.get(e.getKey());
+            assertThat(p.get("status").asText()).isEqualTo("A_VERIFIER");
+            assertThat(p.hasNonNull("value")).isFalse();
+            assertThat(p.get("notes").asText()).contains(e.getValue());
+        }
+        assertThat(y2027.get("PRO_EXPENSES_CAP_YEAR")).isEqualTo(y2026.get("PRO_EXPENSES_CAP_YEAR"));
+    }
+
     @Test
     void aMonthIsCalculatedValidatedPostedAndReopened() throws Exception {
         testParametersForDecember2026();
