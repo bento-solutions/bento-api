@@ -374,6 +374,9 @@ public class InvitationService {
         AppUser targetUser;
         if (existingInTarget.isPresent()) {
             targetUser = existingInTarget.get();
+            if (!Boolean.TRUE.equals(targetUser.getIsActive())) {
+                accessService.dropAccessOnReturn(targetOrgId, targetUser.getId(), invitation.getRole());
+            }
             targetUser.setRole(invitation.getRole());
             targetUser.setTeamId(assignedTeamId);
             if (invitation.getJobTitle() != null) {

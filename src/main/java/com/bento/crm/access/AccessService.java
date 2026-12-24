@@ -86,6 +86,17 @@ public class AccessService {
         audit(orgId, null, "USER_ACCESS", userId, employee, "ROLE:" + role, "EMPLOYEE");
     }
 
+    /**
+     * Someone deactivated comes back through a new invitation: the job role and access roles they had before are dropped,
+     * so they return with the invitation's role only. Logged with no actor. Runs in the caller's transaction.
+     */
+    public void dropAccessOnReturn(UUID orgId, UUID userId, UserRole invitedAs) {
+        Row before = find(users(orgId, false), userId);
+        if (before.jobRoleId == null) return;
+        jdbc.update("DELETE FROM access_user WHERE organization_id = ? AND user_id = ?", orgId, userId);
+        audit(orgId, null, "USER_ACCESS", userId, null, describe(before), "ROLE:" + invitedAs.name());
+    }
+
     /** The job role code of a user, or null when they keep their Bento role's rights. */
     public String jobRoleCode(UUID orgId, UUID userId) {
         List<String> codes = jdbc.queryForList("""

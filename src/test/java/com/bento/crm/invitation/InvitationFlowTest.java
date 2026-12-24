@@ -213,6 +213,46 @@ class InvitationFlowTest extends IntegrationTestBase {
                 .andExpect(jsonPath("$.organizations.length()").value(2));
     }
 
+    @Test
+    void aFormerAdministratorInvitedBackDoesNotRecoverTheirOldRights() throws Exception {
+        String email = "former-" + System.nanoTime() + "@example.com";
+        String password = "FormerPassword123!";
+        mockMvc.perform(post("/organizations").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name": "Former Org", "admin_email": "%s", "admin_name": "Former", "admin_password": "%s"}
+                        """.formatted(email, password))).andExpect(status().isCreated());
+        String ownToken = objectMapper.readTree(login(email, password).andReturn().getResponse().getContentAsString())
+                .get("access_token").asText();
+
+        // They join the admin's organization and get the Administrator job role there.
+        String adminToken = signUpAndLogin();
+        String first = objectMapper.readTree(invite(adminToken, email, "MANAGER")).get("id").asText();
+        String joined = acceptLoggedIn(ownToken, first, "{\"token\": \"" + captureAcceptToken() + "\"}")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String userId = objectMapper.readTree(joined).get("user").get("id").asText();
+        String administrator = null;
+        for (var j : objectMapper.readTree(mockMvc.perform(get("/access/job-roles").header("Authorization", "Bearer " + adminToken))
+                .andReturn().getResponse().getContentAsString())) {
+            if (j.get("code").asText().equals("ADMINISTRATOR")) administrator = j.get("id").asText();
+        }
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/access/users/" + userId)
+                        .header("Authorization", "Bearer " + adminToken).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"jobRoleId\": \"" + administrator + "\", \"added\": [], \"removed\": []}"))
+                .andExpect(status().isOk());
+
+        // Deactivated, then invited back as a viewer: a viewer's rights, not the administrator's.
+        mockMvc.perform(post("/users/" + userId + "/deactivate").header("Authorization", "Bearer " + adminToken))
+                .andExpect(status().isNoContent());
+        String second = objectMapper.readTree(invite(adminToken, email, "VIEWER")).get("id").asText();
+        var back = objectMapper.readTree(acceptLoggedIn(ownToken, second, "{\"token\": \"" + captureAcceptToken() + "\"}")
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(back.get("user").get("id").asText()).isEqualTo(userId);
+        assertThat(back.get("user").hasNonNull("job_role")).isFalse();
+        assertThat(back.get("user").get("authorities").toString()).contains("PARTNERS_READ")
+                .doesNotContain("ACCESS_MANAGE", "ADMIN_ACCESS", "PAYROLL_READ", "HR_READ");
+        mockMvc.perform(get("/access").header("Authorization", "Bearer " + back.get("access_token").asText()))
+                .andExpect(status().isForbidden());
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private org.springframework.test.web.servlet.ResultActions login(String email, String password) throws Exception {
