@@ -64,9 +64,9 @@ public class AccessService {
     /**
      * HR step 4: someone who accepted the invitation HR sent from an employee's profile is linked to that employee at
      * their first sign-in, and, if no admin has set their access yet, gets the Employee job role (Pointage only).
-     * Logged with no actor: Bento did it on HR's invitation.
+     * Logged with no actor: Bento did it on HR's invitation. Runs in the caller's transaction and is not @Transactional
+     * itself: the caller (SignInExtras) undoes only this when it fails, and still opens the session.
      */
-    @Transactional
     public void claimInvitedEmployee(UUID orgId, UUID userId) {
         List<UUID> linked = jdbc.queryForList("""
                 UPDATE employee e SET user_id = i.accepted_user_id, updated_at = now() FROM user_invitation i
