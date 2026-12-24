@@ -313,5 +313,21 @@ class HrTimeFlowTest extends IntegrationTestBase {
 
         // An HR officer manages accounts; a plain employee can't.
         json(post("/employees/" + karimEmp + "/invite"), karim, "{}", 403);
+
+        // The officer links other people, never themselves (they would read that employee's payslips); an admin may.
+        String hr = tokenForNewUser(orgId, UserRole.VIEWER);
+        json(put("/access/users/" + userIdOf(hr)), admin, "{\"jobRoleId\": \"%s\", \"added\": [], \"removed\": []}".formatted(
+                by(json(get("/access/job-roles"), admin, null, 200), "code").get("HR_OFFICER").get("id").asText()), 200);
+        hr = reissue(hr);
+        String directorEmp = employee(admin, "Driss", "Directeur", null, null);
+        String directorAccount = "/employees/" + directorEmp + "/account";
+        json(put(directorAccount), hr, "{\"userId\": \"" + userIdOf(hr) + "\"}", 403);
+        json(get("/self/payslips"), hr, null, 404);
+        json(put(directorAccount), hr, "{\"userId\": \"" + userIdOf(tokenForNewUser(orgId, UserRole.VIEWER)) + "\"}", 200);
+        json(put(directorAccount), hr, "{\"userId\": null}", 200);
+        json(put(directorAccount), admin, "{\"userId\": \"" + userIdOf(admin) + "\"}", 200);
+
+        // HR's invitation (no USERS_WRITE) still goes out, as a viewer.
+        json(post("/employees/" + employee(admin, "Aya", "Idrissi", null, "aya." + UUID.randomUUID() + "@example.com") + "/invite"), hr, "{}", 200);
     }
 }

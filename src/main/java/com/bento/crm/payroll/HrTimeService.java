@@ -71,8 +71,12 @@ public class HrTimeService {
     }
 
     private static boolean hrWrite() {
+        return has(HR_WRITE);
+    }
+
+    private static boolean has(String authority) {
         Authentication a = SecurityContextHolder.getContext().getAuthentication();
-        return a != null && a.getAuthorities().stream().map(GrantedAuthority::getAuthority).anyMatch(HR_WRITE::equals);
+        return a != null && a.getAuthorities().stream().map(GrantedAuthority::getAuthority).anyMatch(authority::equals);
     }
 
     // ── Employees ──
@@ -526,13 +530,20 @@ public class HrTimeService {
         return account(employeeId);
     }
 
-    /** Links (or, userId null, unlinks) an existing Bento user to the employee. Their access does not change. */
+    /**
+     * Links (or, userId null, unlinks) an existing Bento user to the employee. Their access does not change, but the
+     * linked user reads that employee's payslips. So no one links their own user unless they may read every payslip
+     * already (PAYROLL_READ): an owner can set up their own record, an HR officer asks someone else.
+     */
     @Transactional
     public Account link(UUID employeeId, LinkRequest r) {
         UUID orgId = org();
         emp(orgId, employeeId);
         UUID userId = r == null ? null : r.userId();
         if (userId != null) {
+            if (userId.equals(user()) && !has("PAYROLL_READ")) {
+                throw new AccessDeniedException("You can't link your own user to an employee: ask an administrator to do it");
+            }
             Integer n = jdbc.queryForObject("SELECT count(*) FROM app_user WHERE organization_id = ? AND id = ? AND deleted_at IS NULL",
                     Integer.class, orgId, userId);
             if (n == null || n == 0) throw new IllegalArgumentException("This user is not in the organization");
