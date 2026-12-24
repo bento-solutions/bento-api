@@ -10,7 +10,10 @@ import lombok.NoArgsConstructor;
 import java.time.Instant;
 import java.util.UUID;
 
-/** Admin-facing view of an invitation. Never carries the token. */
+/**
+ * An invitation as the organization's users see it. The token and link are the copyable ones, never the emailed token,
+ * and InvitationService leaves them out for anyone who could not have sent the invitation.
+ */
 @Data
 @NoArgsConstructor
 @AllArgsConstructor

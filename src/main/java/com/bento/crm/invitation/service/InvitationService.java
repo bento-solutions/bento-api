@@ -492,6 +492,7 @@ public class InvitationService {
         return userRepository.findById(invitation.getCreatedBy()).map(AppUser::getDisplayName);
     }
 
+    /** Every invitation answer goes through here: only someone who could have sent the invitation gets its link. */
     private InvitationResponse toResponse(UserInvitation invitation) {
         String teamName = invitation.getTeamId() != null
                 ? teamRepository.findById(invitation.getTeamId()).map(Team::getName).orElse(null)
@@ -499,7 +500,12 @@ public class InvitationService {
         String orgName = organizationRepository.findById(invitation.getOrganizationId())
                 .map(Organization::getName)
                 .orElse(null);
-        return InvitationResponse.fromEntity(invitation, inviterName(invitation).orElse(null), teamName, properties.getAcceptUrl(), orgName);
+        InvitationResponse response = InvitationResponse.fromEntity(invitation, inviterName(invitation).orElse(null), teamName, properties.getAcceptUrl(), orgName);
+        if (!accessService.mayInvite(invitation.getRole())) {
+            response.setToken(null);
+            response.setInvitationUrl(null);
+        }
+        return response;
     }
 
     private static String roleLabel(UserRole role) {

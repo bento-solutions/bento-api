@@ -328,6 +328,10 @@ class HrTimeFlowTest extends IntegrationTestBase {
         json(put(directorAccount), admin, "{\"userId\": \"" + userIdOf(admin) + "\"}", 200);
 
         // HR's invitation (no USERS_WRITE) still goes out, as a viewer.
-        json(post("/employees/" + employee(admin, "Aya", "Idrissi", null, "aya." + UUID.randomUUID() + "@example.com") + "/invite"), hr, "{}", 200);
+        JsonNode aya = json(post("/employees/" + employee(admin, "Aya", "Idrissi", null, "aya." + UUID.randomUUID() + "@example.com") + "/invite"), hr, "{}", 200);
+        assertThat(aya.get("status").asText()).isEqualTo("INVITED");
+        assertThat(aya.toString()).doesNotContain("token");
+        assertThat(jdbc.queryForObject("SELECT role FROM user_invitation WHERE id = ?", String.class,
+                UUID.fromString(aya.get("invitationId").asText()))).isEqualTo("VIEWER");
     }
 }

@@ -37,7 +37,7 @@ public class InvitationController {
 
     @GetMapping
     @PreAuthorize("hasAuthority('USERS_READ')")
-    @Operation(summary = "List invitations", description = "All invitations for the organization, newest first")
+    @Operation(summary = "List invitations", description = "All invitations for the organization, newest first. The link is only included for callers who could have sent the invitation")
     public ResponseEntity<List<InvitationResponse>> list() {
         return ResponseEntity.ok(invitationService.list());
     }

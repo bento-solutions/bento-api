@@ -288,6 +288,15 @@ public class AccessService {
         guardGrant(Permission.forRole(role));
     }
 
+    /**
+     * Whether the caller could send an invitation with this Bento role: USERS_WRITE, and no right they don't hold. An
+     * invitation's link gives whoever opens it that role, so only they get to see it.
+     */
+    public boolean mayInvite(UserRole role) {
+        Set<String> held = actorAuthorities();
+        return held.contains(Permission.USERS_WRITE.getAuthority()) && held.containsAll(names(Permission.forRole(role)));
+    }
+
     /** Changing a user's Bento role: neither to a role with rights the actor doesn't hold, nor of a user who has more. */
     public void guardRoleChange(UUID userId, UserRole newRole) {
         Row target = find(users(org(), false), userId);

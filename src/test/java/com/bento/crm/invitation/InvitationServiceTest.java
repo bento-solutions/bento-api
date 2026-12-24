@@ -126,6 +126,8 @@ class InvitationServiceTest {
         when(teamRepository.findByOrganizationIdAndId(currentOrgId, teamId)).thenReturn(Optional.of(team));
         when(teamRepository.findById(teamId)).thenReturn(Optional.of(team));
 
+        when(accessService.mayInvite(com.bento.crm.common.model.UserRole.MANAGER)).thenReturn(true);
+
         InvitationResponse response = invitationService.invite(request);
 
         assertThat(response).isNotNull();

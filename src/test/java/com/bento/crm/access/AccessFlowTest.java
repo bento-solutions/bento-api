@@ -226,4 +226,60 @@ class AccessFlowTest extends IntegrationTestBase {
         json(patch("/users/" + userIdOf(clerk)), admin, "{\"display_name\": \"Clerk\", \"role\": \"MANAGER\"}", 200);
         json(patch("/invitations/" + invitation), admin, "{\"email\": \"" + email + "\", \"role\": \"ADMIN\"}", 200);
     }
+
+    /** The list's entry for an invitation, with whether the token and the link came with it (always both or neither). */
+    private boolean linkShown(JsonNode invitation) {
+        assertThat(invitation.hasNonNull("invitation_url")).isEqualTo(invitation.hasNonNull("token"));
+        return invitation.hasNonNull("token");
+    }
+
+    private JsonNode listed(String token, String invitationId) throws Exception {
+        for (JsonNode i : json(get("/invitations"), token, null, 200)) if (i.get("id").asText().equals(invitationId)) return i;
+        throw new AssertionError("Invitation " + invitationId + " is not listed");
+    }
+
+    @Test
+    void anInvitationLinkIsOnlyShownToSomeoneWhoCouldHaveSentTheInvitation() throws Exception {
+        String admin = signUpAndLogin();
+        String adminEmail = "next-admin-" + UUID.randomUUID() + "@example.com";
+        String viewerEmail = "next-viewer-" + UUID.randomUUID() + "@example.com";
+        JsonNode forAdmin = json(post("/invitations"), admin, "{\"email\": \"" + adminEmail + "\", \"role\": \"ADMIN\"}", 201);
+        JsonNode forViewer = json(post("/invitations"), admin, "{\"email\": \"" + viewerEmail + "\", \"role\": \"VIEWER\"}", 201);
+        String adminInvitation = forAdmin.get("id").asText();
+        String viewerInvitation = forViewer.get("id").asText();
+
+        // The admin gets the links, when sending and in the list.
+        assertThat(linkShown(forAdmin)).isTrue();
+        assertThat(listed(admin, adminInvitation).get("token").asText()).isEqualTo(forAdmin.get("token").asText());
+        assertThat(linkShown(listed(admin, viewerInvitation))).isTrue();
+
+        // A manager (USERS_READ, not USERS_WRITE) sees who was invited, but no link, not even a viewer's.
+        String manager = tokenForNewUser(orgIdOf(admin), UserRole.MANAGER);
+        JsonNode seen = listed(manager, adminInvitation);
+        assertThat(linkShown(seen)).isFalse();
+        assertThat(seen.get("email").asText()).isEqualTo(adminEmail);
+        assertThat(seen.get("role").asText()).isEqualTo("ADMIN");
+        assertThat(seen.get("status").asText()).isEqualTo("PENDING");
+        assertThat(seen.hasNonNull("expires_at")).isTrue();
+        assertThat(linkShown(listed(manager, viewerInvitation))).isFalse();
+        String raw = mockMvc.perform(get("/invitations").header("Authorization", "Bearer " + manager))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(raw).doesNotContain(forAdmin.get("token").asText(), forViewer.get("token").asText());
+
+        // USERS_WRITE without an admin's rights: the viewer's link, never the admin's, whichever way it is asked for.
+        JsonNode desk = json(post("/access/job-roles"), admin,
+                "{\"name\": \"Access desk\", \"accessRoles\": " + list(List.of("SELF_SERVICE", "COLLABORATION", "REPORTS", "SALES", "SUPPORT",
+                "WHATSAPP", "USERS_AND_ACCESS")) + "}", 201);
+        String deskUser = tokenForNewUser(orgIdOf(admin), UserRole.VIEWER);
+        json(put("/access/users/" + userIdOf(deskUser)), admin, assign(desk.get("id").asText(), List.of(), List.of()), 200);
+        String deskToken = reissue(deskUser);
+        assertThat(linkShown(listed(deskToken, viewerInvitation))).isTrue();
+        assertThat(linkShown(json(post("/invitations/" + viewerInvitation + "/resend"), deskToken, null, 200))).isTrue();
+        assertThat(linkShown(listed(deskToken, adminInvitation))).isFalse();
+        assertThat(linkShown(json(patch("/invitations/" + adminInvitation), deskToken,
+                "{\"email\": \"" + adminEmail + "\", \"role\": \"ADMIN\"}", 200))).isFalse();
+        assertThat(linkShown(json(post("/invitations/" + adminInvitation + "/resend"), deskToken, null, 200))).isFalse();
+        // The resend made a new link, which the admin still gets.
+        assertThat(linkShown(listed(admin, adminInvitation))).isTrue();
+    }
 }
