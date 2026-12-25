@@ -75,6 +75,9 @@ public class SecurityConfig {
                                 // Shared drive files (the expiring link token is the credential)
                                 AntPathRequestMatcher.antMatcher("/public/files/**"),
                                 AntPathRequestMatcher.antMatcher("/api/v1/public/files/**"),
+                                // Job application forms (the opening's link token is the credential)
+                                AntPathRequestMatcher.antMatcher("/public/applications/**"),
+                                AntPathRequestMatcher.antMatcher("/api/v1/public/applications/**"),
                                 // Inbound email webhook (a shared secret in the path is the credential)
                                 AntPathRequestMatcher.antMatcher("/public/inbound/**"),
                                 AntPathRequestMatcher.antMatcher("/api/v1/public/inbound/**"),

@@ -75,6 +75,15 @@ public class RateLimitConfig {
         return bucketFor("invitation:" + ipAddress, 30, Duration.ofHours(1));
     }
 
+    /**
+     * Job applications sent, per IP: each may store several files. Candidates on a mobile network
+     * or at a job fair share an address, so it is looser than signup. Reading the form stays on
+     * the general limit.
+     */
+    public Bucket resolveApplicationBucket(String ipAddress) {
+        return bucketFor("application:" + ipAddress, 20, Duration.ofHours(1));
+    }
+
     public Bucket resolveSignupBucket(String ipAddress) {
         return bucketFor("signup:" + ipAddress, 5, Duration.ofHours(1));
     }

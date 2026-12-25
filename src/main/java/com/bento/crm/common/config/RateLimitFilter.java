@@ -71,6 +71,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
             // general limit -- but not as tightly as signup, which a legitimate invitee would
             // trip just by reloading the acceptance page.
             return rateLimitConfig.resolveInvitationBucket(clientIp);
+        } else if (path.contains("/public/applications/") && "POST".equalsIgnoreCase(method)) {
+            // Unauthenticated and file-storing. Also applies to a signed-in visitor.
+            return rateLimitConfig.resolveApplicationBucket(clientIp);
         }
         String userId = authenticatedUserId(request);
         if (userId != null && path.endsWith("/assistant/voice/transcribe")) {

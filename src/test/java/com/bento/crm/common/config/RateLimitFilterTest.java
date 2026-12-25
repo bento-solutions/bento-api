@@ -66,8 +66,23 @@ class RateLimitFilterTest {
         assertEquals(200, send("/api/v1/tasks", "token-alice"));
     }
 
+    @Test
+    void jobApplicationsHaveTheirOwnHourlyBudgetPerIp() throws Exception {
+        String form = "/api/v1/public/applications/some-unguessable-token";
+        for (int i = 0; i < 20; i++) {
+            assertEquals(200, send("POST", form, i % 2 == 0 ? null : "token-alice"));
+        }
+        assertEquals(429, send("POST", form, null));
+        assertEquals(429, send("POST", form, "token-alice")); // being signed in does not get around it
+        assertEquals(200, send("GET", form, null)); // reading the form stays on the general limit
+    }
+
     private int send(String path, String bearer) throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
+        return send("GET", path, bearer);
+    }
+
+    private int send(String method, String path, String bearer) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, path);
         request.setRemoteAddr(OFFICE_IP);
         if (bearer != null) {
             request.addHeader("Authorization", "Bearer " + bearer);

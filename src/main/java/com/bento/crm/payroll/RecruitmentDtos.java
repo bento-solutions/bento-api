@@ -1,14 +1,17 @@
 package com.bento.crm.payroll;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
@@ -40,6 +43,7 @@ public final class RecruitmentDtos {
     /**
      * An opening as read. bracket: the grade's bracket in force; bracketStatus: where the planned salary sits (INSIDE,
      * BELOW, ABOVE, NO_BRACKET). counts: candidates per stage. canEdit: the reader may change the opening (HR).
+     * applicationUrl: the public form's address while it takes applications. toReview: applications nobody has moved yet.
      */
     public record Opening(UUID id, String title, UUID orgUnitId, String orgUnitName, List<String> orgUnitPath,
                           UUID hiringManagerId, String hiringManagerName, UUID unitManagerId, String unitManagerName,
@@ -49,12 +53,71 @@ public final class RecruitmentDtos {
                           BigDecimal weeklyHours, String timeBasis, String schedule, String workMode, Integer remoteDays,
                           String status, LocalDate openedOn, LocalDate targetStart, BigDecimal plannedSalary, UUID simulationId,
                           String simulationName, Cost cost, LocalDate closedOn, java.util.Map<String, Integer> counts,
-                          boolean canEdit, Instant createdAt) {}
+                          boolean canEdit, Instant createdAt, String applicationUrl, int toReview) {}
 
     public record CandidateRequest(@Size(max = 80) String firstName, @Size(max = 80) String lastName,
                                    @Email @Size(max = 255) String email, @Size(max = 40) String phone,
                                    @Size(max = 120) String source, BigDecimal expectedSalary, BigDecimal offeredSalary,
-                                   Instant interviewAt) {}
+                                   Instant interviewAt, @Valid Profile profile) {}
+
+    // ── What a CV says ──
+
+    public record Experience(@Size(max = 160) String title, @Size(max = 160) String company, @Size(max = 40) String start,
+                             @Size(max = 40) String end, @Size(max = 1000) String description) {}
+
+    public record Education(@Size(max = 200) String degree, @Size(max = 200) String school, @Size(max = 40) String year) {}
+
+    /** Null on an update: kept as it is. */
+    public record Profile(@Size(max = 120) String city, @Size(max = 160) String currentTitle,
+                          @Valid @Size(max = 40) List<Experience> experience, @Valid @Size(max = 20) List<Education> education,
+                          @Size(max = 20) List<@Size(max = 80) String> languages,
+                          @Size(max = 60) List<@Size(max = 80) String> skills) {}
+
+    /**
+     * What was read in a CV, for a person to correct and save: nothing here is stored. status: READ; NOT_SET_UP (no AI on
+     * this server); OVER_BUDGET (this month's AI budget is spent); NOT_READABLE (not a PDF, or a scan); FAILED.
+     */
+    public record CvReading(String status, String firstName, String lastName, String email, String phone, Profile profile) {}
+
+    // ── The public application form ──
+
+    public static final Set<String> QUESTION_KINDS = Set.of("TEXT", "LONG_TEXT", "YES_NO", "NUMBER", "DATE", "CHOICE");
+    /** Those of the employee's documents a candidate can be asked for. */
+    public static final Set<String> PROOF_KINDS = Set.of("CIN", "RIB", "DIPLOMA", "CERTIFICATE", "OTHER");
+
+    public record Question(UUID id, @Size(max = 300) String label, String kind,
+                           @Size(max = 20) List<@Size(max = 160) String> options, boolean required) {}
+
+    public record ProofDocument(UUID id, @Size(max = 160) String label, String kind, boolean required) {}
+
+    /** url: null while the form takes no applications. closed: HR closed the link by hand. */
+    public record ApplicationForm(String url, boolean closed, List<Question> questions, List<ProofDocument> documents) {}
+
+    public record ApplicationFormRequest(@Valid @Size(max = 30) List<Question> questions,
+                                         @Valid @Size(max = 9) List<ProofDocument> documents) {}
+
+    /** One text per language; a blank one goes back to Bento's default. */
+    public record ConsentRequest(@Size(max = 5000) String en, @Size(max = 5000) String fr, @Size(max = 5000) String ar) {}
+
+    /** The texts shown. custom: the languages the organization wrote its own text in. */
+    public record Consent(String en, String fr, String ar, List<String> custom) {}
+
+    /** What anyone with the link sees: the post itself, and nothing about the organization, its people or the pay. */
+    public record PublicOpening(String title, String description, String education, String experience, String skills,
+                                String languages, String contractType, String timeBasis, String workMode,
+                                List<Question> questions, List<ProofDocument> documents, Consent consent, int maxFileMb,
+                                int maxTotalMb) {}
+
+    public record Application(@NotBlank @Size(max = 80) String firstName, @NotBlank @Size(max = 80) String lastName,
+                              @NotBlank @Email @Size(max = 255) String email, @NotBlank @Size(max = 40) String phone,
+                              @Size(max = 120) String city, boolean consent, String language, Map<UUID, String> answers) {}
+
+    public record Answer(String label, String kind, String answer) {}
+
+    public record CandidateDocument(UUID id, String label, String kind, String fileName, Long size, Instant checkedAt,
+                                    String checkedBy) {}
+
+    public record CheckRequest(boolean checked) {}
 
     public record StageRequest(String stage, @Size(max = 500) String reason) {}
 
@@ -62,10 +125,17 @@ public final class RecruitmentDtos {
 
     public record Event(UUID id, String kind, String fromStage, String toStage, String note, String byName, Instant at) {}
 
+    /**
+     * appliedAt, consentAt: sent through the public form. toReview: such an application nobody has moved yet. duplicate:
+     * someone with the same email is already on this opening. answers, documents and events: only on a single candidate,
+     * and documents only for HR.
+     */
     public record Candidate(UUID id, UUID openingId, String openingTitle, String firstName, String lastName, String email,
                             String phone, String source, UUID cvFileId, String cvFileName, Long cvSize, String stage,
                             Instant stageChangedAt, BigDecimal expectedSalary, BigDecimal offeredSalary, Instant interviewAt,
                             String rejectionReason, UUID employeeId, Instant hiredAt, int notes, Instant createdAt,
+                            Profile profile, Instant appliedAt, Instant consentAt, boolean toReview, boolean duplicate,
+                            int documentCount, int documentsChecked, List<Answer> answers, List<CandidateDocument> documents,
                             List<Event> events) {}
 
     /**

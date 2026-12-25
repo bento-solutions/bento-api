@@ -33,6 +33,7 @@ public class RecruitmentController {
 
     private final RecruitmentService recruitment;
     private final HrTimeService time;
+    private final RecruitmentIntakeService intake;
 
     @GetMapping
     @PreAuthorize(FOLLOW)
@@ -124,6 +125,55 @@ public class RecruitmentController {
     public ResponseEntity<Resource> cv(@PathVariable UUID id, @RequestParam(defaultValue = "false") boolean download) {
         Map.Entry<StoredFile, Resource> f = recruitment.cv(id);
         return FileResponses.of(f.getKey(), f.getValue(), download);
+    }
+
+    /** Proposes what a CV says (also LinkedIn's "Save to PDF"): nothing is stored until HR saves the candidate. */
+    @PostMapping(value = "/cv/read", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize(WRITE)
+    public CvReading readCv(@RequestParam("file") MultipartFile file) { return intake.readCv(file); }
+
+    @PostMapping("/candidates/{id}/cv/read")
+    @PreAuthorize(WRITE)
+    public CvReading readAttachedCv(@PathVariable UUID id) { return intake.readCv(id); }
+
+    // ── The public application form, and what candidates sent through it ──
+
+    @GetMapping("/openings/{id}/application")
+    @PreAuthorize("hasAuthority('HR_READ')")
+    public ApplicationForm applicationForm(@PathVariable UUID id) { return intake.form(id); }
+
+    @PutMapping("/openings/{id}/application")
+    @PreAuthorize(WRITE)
+    public ApplicationForm saveApplicationForm(@PathVariable UUID id, @Valid @RequestBody ApplicationFormRequest r) { return intake.saveForm(id, r); }
+
+    @PostMapping("/openings/{id}/application/link")
+    @PreAuthorize(WRITE)
+    public ApplicationForm newApplicationLink(@PathVariable UUID id) { return intake.newLink(id); }
+
+    @DeleteMapping("/openings/{id}/application/link")
+    @PreAuthorize(WRITE)
+    public ApplicationForm closeApplicationLink(@PathVariable UUID id) { return intake.closeLink(id); }
+
+    @GetMapping("/consent")
+    @PreAuthorize("hasAuthority('HR_READ')")
+    public Consent consent() { return intake.consent(); }
+
+    @PutMapping("/consent")
+    @PreAuthorize(WRITE)
+    public Consent saveConsent(@Valid @RequestBody ConsentRequest r) { return intake.saveConsent(r); }
+
+    @GetMapping("/candidates/{id}/documents/{documentId}")
+    @PreAuthorize("hasAuthority('HR_READ')")
+    public ResponseEntity<Resource> document(@PathVariable UUID id, @PathVariable UUID documentId,
+                                             @RequestParam(defaultValue = "false") boolean download) {
+        Map.Entry<StoredFile, Resource> f = intake.document(id, documentId);
+        return FileResponses.of(f.getKey(), f.getValue(), download);
+    }
+
+    @PutMapping("/candidates/{id}/documents/{documentId}/checked")
+    @PreAuthorize(WRITE)
+    public Candidate check(@PathVariable UUID id, @PathVariable UUID documentId, @RequestBody CheckRequest r) {
+        return intake.check(id, documentId, r.checked());
     }
 
     /**

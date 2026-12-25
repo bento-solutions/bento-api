@@ -8,8 +8,11 @@ import com.bento.crm.file.model.StoredFile;
 import com.bento.crm.file.repository.StoredFileRepository;
 import com.bento.crm.file.service.FileStorageService;
 import com.bento.crm.payroll.RecruitmentDtos.*;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -17,14 +20,18 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.security.SecureRandom;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
@@ -46,7 +53,7 @@ public class RecruitmentService {
     private static final Set<String> FILE_TYPES = Set.of("application/pdf", "image/png", "image/jpeg", "image/webp",
             "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "application/vnd.oasis.opendocument.text", "text/plain");
-    private static final long MAX_FILE = 10L * 1024 * 1024;
+    static final long MAX_FILE = 10L * 1024 * 1024;
     private static final Set<String> ACTIVE = Set.of("RECEIVED", "SCREENING", "INTERVIEW", "OFFER");
 
     private final JdbcTemplate jdbc;
@@ -57,6 +64,11 @@ public class RecruitmentService {
     private final FileStorageService files;
     private final StoredFileRepository fileRepository;
     private final PayrollParameterService parameters;
+    private final ObjectMapper mapper;
+    private final PlatformTransactionManager transactions;
+
+    @Value("${app.frontend-url:http://localhost:3000}")
+    private String frontendUrl;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -66,7 +78,7 @@ public class RecruitmentService {
         return PayrollParameterService.currentUser();
     }
 
-    private static boolean has(String authority) {
+    static boolean has(String authority) {
         Authentication a = SecurityContextHolder.getContext().getAuthentication();
         return a != null && a.getAuthorities().stream().map(GrantedAuthority::getAuthority).anyMatch(authority::equals);
     }
@@ -96,7 +108,7 @@ public class RecruitmentService {
     }
 
     /** HR, or the opening's hiring manager (reading, notes and stages only). */
-    private void mayFollow(UUID orgId, UUID openingId) {
+    void mayFollow(UUID orgId, UUID openingId) {
         if (has("HR_READ")) return;
         UUID mine = myEmployee(orgId);
         UUID manager = jdbc.queryForList("SELECT hiring_manager_id FROM hr_opening WHERE organization_id = ? AND id = ? AND deleted_at IS NULL"
@@ -104,7 +116,7 @@ public class RecruitmentService {
         if (mine == null || !mine.equals(manager)) throw new AccessDeniedException("Only HR and this opening's hiring manager see it");
     }
 
-    private static void mustWrite() {
+    static void mustWrite() {
         if (!has("HR_WRITE")) throw new AccessDeniedException("Only HR can do this");
     }
 
@@ -182,7 +194,8 @@ public class RecruitmentService {
 
     /** What every opening row needs: the org chart, brackets and candidate counts. */
     private record Ctx(UUID orgId, Map<UUID, List<String>> paths, Map<UUID, UUID[]> units, Map<UUID, String> names,
-                       Map<UUID, List<HrDtos.Bracket>> brackets, Map<UUID, Map<String, Integer>> counts) {}
+                       Map<UUID, List<HrDtos.Bracket>> brackets, Map<UUID, Map<String, Integer>> counts,
+                       Map<UUID, Integer> toReview) {}
 
     private Ctx ctx(UUID orgId) {
         Map<UUID, UUID[]> units = new HashMap<>();
@@ -196,7 +209,11 @@ public class RecruitmentService {
         jdbc.query("SELECT opening_id, stage, count(*) AS n FROM hr_candidate WHERE organization_id = ? AND deleted_at IS NULL GROUP BY 1, 2",
                 rs -> { counts.computeIfAbsent(rs.getObject("opening_id", UUID.class), k -> new LinkedHashMap<>()).put(rs.getString("stage"), rs.getInt("n")); },
                 orgId);
-        return new Ctx(orgId, hr.unitPaths(orgId), units, names, hr.brackets(orgId), counts);
+        Map<UUID, Integer> toReview = new HashMap<>();
+        jdbc.query("SELECT opening_id, count(*) AS n FROM hr_candidate WHERE organization_id = ? AND deleted_at IS NULL AND purged_at IS NULL"
+                        + " AND applied_at IS NOT NULL AND stage = 'RECEIVED' GROUP BY 1",
+                rs -> { toReview.put(rs.getObject("opening_id", UUID.class), rs.getInt("n")); }, orgId);
+        return new Ctx(orgId, hr.unitPaths(orgId), units, names, hr.brackets(orgId), counts, toReview);
     }
 
     /** The unit's manager, or the nearest parent unit's. */
@@ -233,7 +250,22 @@ public class RecruitmentService {
                 rs.getObject("opened_on", LocalDate.class), rs.getObject("target_start", LocalDate.class), planned,
                 rs.getObject("simulation_id", UUID.class), rs.getString("simulation_name"),
                 withCost ? cost(ctx.orgId(), planned) : null, rs.getObject("closed_on", LocalDate.class), counts,
-                has("HR_WRITE"), created == null ? null : created.toInstant());
+                has("HR_WRITE"), created == null ? null : created.toInstant(),
+                "OPEN".equals(rs.getString("status")) ? applicationUrl(rs.getString("application_token")) : null,
+                ctx.toReview().getOrDefault(id, 0));
+    }
+
+    String applicationUrl(String token) {
+        return token == null ? null : frontendUrl.replaceAll("/+$", "") + "/apply/" + token;
+    }
+
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** 192 random bits, as the drive's share links. */
+    static String newToken() {
+        byte[] bytes = new byte[24];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     /** The planned salary's cost at the organization's rates (single, no dependents, no allowances); null when it can't be worked out. */
@@ -345,6 +377,9 @@ public class RecruitmentService {
                 if (hired >= positions) throw new IllegalStateException("Every position is already filled: add a position first");
                 jdbc.update("UPDATE hr_opening SET status = 'OPEN', opened_on = coalesce(opened_on, ?), closed_on = NULL, updated_at = now(),"
                         + " updated_by = ? WHERE id = ?", today(), user(), id);
+                // Published: the opening gets its public form, unless HR closed the link by hand.
+                jdbc.update("UPDATE hr_opening SET application_token = ? WHERE id = ? AND application_token IS NULL AND application_closed_at IS NULL",
+                        newToken(), id);
             }
             case "ON_HOLD" -> {
                 if (!"OPEN".equals(from)) throw new IllegalStateException("Only an open post is put on hold");
@@ -374,7 +409,7 @@ public class RecruitmentService {
         if (file != null) files.delete(file);
     }
 
-    private String status(UUID orgId, UUID id) {
+    String status(UUID orgId, UUID id) {
         return jdbc.queryForList("SELECT status FROM hr_opening WHERE organization_id = ? AND id = ? AND deleted_at IS NULL", String.class, orgId, id)
                 .stream().findFirst().orElseThrow(() -> new ResourceNotFoundException("Opening not found"));
     }
@@ -428,16 +463,21 @@ public class RecruitmentService {
         } catch (IOException e) {
             throw new IllegalArgumentException("The file could not be read");
         }
+        return store(orgId, openingId, bytes, file.getOriginalFilename(), type, description, user());
+    }
+
+    /** by: null for a file a candidate sent. */
+    StoredFile store(UUID orgId, UUID openingId, byte[] bytes, String fileName, String type, String description, UUID by) {
         String title = jdbc.queryForObject("SELECT title FROM hr_opening WHERE id = ?", String.class, openingId);
         DriveFolder folder = drive.openingFolder(orgId, openingId, title);
-        StoredFile stored = files.storeBytes(orgId, bytes, file.getOriginalFilename(), type, "RECRUITMENT", openingId,
+        StoredFile stored = files.storeBytes(orgId, bytes, fileName, type, "RECRUITMENT", openingId,
                 StoredFile.Source.UPLOAD, folder.getId());
-        stored.setUploadedByUserId(user());
+        stored.setUploadedByUserId(by);
         stored.setDescription(description);
         return fileRepository.saveAndFlush(stored); // written now: the opening and candidate rows point at it through JDBC
     }
 
-    private Map.Entry<StoredFile, Resource> open(UUID orgId, UUID fileId) {
+    Map.Entry<StoredFile, Resource> open(UUID orgId, UUID fileId) {
         if (fileId == null) throw new ResourceNotFoundException("No file");
         StoredFile f = fileRepository.findByOrganizationIdAndId(orgId, fileId).orElseThrow(() -> new ResourceNotFoundException("File not found"));
         return Map.entry(f, files.open(f));
@@ -447,7 +487,11 @@ public class RecruitmentService {
 
     private static final String CANDIDATE = """
             SELECT c.*, o.title AS opening_title, f.file_name AS cv_name, f.size_bytes AS cv_size,
-                   (SELECT count(*) FROM hr_candidate_event ev WHERE ev.candidate_id = c.id AND ev.kind = 'NOTE') AS notes
+                   (SELECT count(*) FROM hr_candidate_event ev WHERE ev.candidate_id = c.id AND ev.kind = 'NOTE') AS notes,
+                   (SELECT count(*) FROM hr_candidate_document d WHERE d.candidate_id = c.id) AS doc_count,
+                   (SELECT count(*) FROM hr_candidate_document d WHERE d.candidate_id = c.id AND d.checked_at IS NOT NULL) AS doc_checked,
+                   EXISTS (SELECT 1 FROM hr_candidate t WHERE t.opening_id = c.opening_id AND t.id <> c.id AND t.deleted_at IS NULL
+                           AND lower(t.email) = lower(c.email)) AS duplicate
             FROM hr_candidate c JOIN hr_opening o ON o.id = c.opening_id
             LEFT JOIN stored_file f ON f.id = c.cv_file_id
             WHERE c.organization_id = ? AND c.deleted_at IS NULL AND c.purged_at IS NULL
@@ -456,7 +500,7 @@ public class RecruitmentService {
     public List<Candidate> candidates(UUID openingId) {
         UUID orgId = org();
         mayFollow(orgId, openingId);
-        return jdbc.query(CANDIDATE + " AND c.opening_id = ? ORDER BY c.stage_changed_at DESC", (rs, i) -> candidate(rs, null), orgId, openingId);
+        return jdbc.query(CANDIDATE + " AND c.opening_id = ? ORDER BY c.stage_changed_at DESC", (rs, i) -> candidate(rs, List.of(), List.of(), List.of()), orgId, openingId);
     }
 
     public Candidate candidate(UUID id) {
@@ -466,17 +510,32 @@ public class RecruitmentService {
         return candidate(orgId, id);
     }
 
-    private Candidate candidate(UUID orgId, UUID id) {
+    Candidate candidate(UUID orgId, UUID id) {
         List<Event> events = jdbc.query("""
                 SELECT ev.*, u.display_name AS by_name FROM hr_candidate_event ev LEFT JOIN app_user u ON u.id = ev.created_by
                 WHERE ev.candidate_id = ? ORDER BY ev.created_at DESC
                 """, (rs, i) -> new Event(rs.getObject("id", UUID.class), rs.getString("kind"), rs.getString("from_stage"),
                 rs.getString("to_stage"), rs.getString("note"), rs.getString("by_name"), rs.getTimestamp("created_at").toInstant()), id);
-        return jdbc.query(CANDIDATE + " AND c.id = ?", (rs, i) -> candidate(rs, events), orgId, id).stream().findFirst()
+        List<Answer> answers = jdbc.query("SELECT label, kind, answer FROM hr_candidate_answer WHERE candidate_id = ? ORDER BY position",
+                (rs, i) -> new Answer(rs.getString("label"), rs.getString("kind"), rs.getString("answer")), id);
+        // Identity and bank papers: HR only. The hiring manager reads the CV and the answers.
+        List<CandidateDocument> documents = !has("HR_READ") ? List.of() : jdbc.query("""
+                SELECT d.*, f.file_name, f.size_bytes, u.display_name AS by_name FROM hr_candidate_document d
+                LEFT JOIN stored_file f ON f.id = d.file_id LEFT JOIN app_user u ON u.id = d.checked_by
+                WHERE d.candidate_id = ? ORDER BY d.position
+                """, (rs, i) -> {
+            Number size = (Number) rs.getObject("size_bytes");
+            Timestamp checked = rs.getTimestamp("checked_at");
+            return new CandidateDocument(rs.getObject("id", UUID.class), rs.getString("label"), rs.getString("kind"), rs.getString("file_name"),
+                    size == null ? null : size.longValue(), checked == null ? null : checked.toInstant(), rs.getString("by_name"));
+        }, id);
+        return jdbc.query(CANDIDATE + " AND c.id = ?", (rs, i) -> candidate(rs, answers, documents, events), orgId, id).stream().findFirst()
                 .orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
     }
 
-    private static Candidate candidate(ResultSet rs, List<Event> events) throws SQLException {
+    private Candidate candidate(ResultSet rs, List<Answer> answers, List<CandidateDocument> documents, List<Event> events) throws SQLException {
+        Timestamp applied = rs.getTimestamp("applied_at");
+        Timestamp consent = rs.getTimestamp("consent_at");
         Number size = (Number) rs.getObject("cv_size");
         Timestamp interview = rs.getTimestamp("interview_at");
         Timestamp hired = rs.getTimestamp("hired_at");
@@ -486,10 +545,44 @@ public class RecruitmentService {
                 rs.getTimestamp("stage_changed_at").toInstant(), rs.getBigDecimal("expected_salary"), rs.getBigDecimal("offered_salary"),
                 interview == null ? null : interview.toInstant(), rs.getString("rejection_reason"), rs.getObject("employee_id", UUID.class),
                 hired == null ? null : hired.toInstant(), rs.getInt("notes"), rs.getTimestamp("created_at").toInstant(),
-                events == null ? List.of() : events);
+                fromJson(rs.getString("profile")), applied == null ? null : applied.toInstant(), consent == null ? null : consent.toInstant(),
+                applied != null && "RECEIVED".equals(rs.getString("stage")), rs.getBoolean("duplicate"), rs.getInt("doc_count"),
+                rs.getInt("doc_checked"), answers, documents, events);
     }
 
-    private UUID openingOf(UUID orgId, UUID candidateId) {
+    private Profile fromJson(String json) {
+        if (json == null) return null;
+        try {
+            return mapper.readValue(json, Profile.class);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("The candidate's profile could not be read", e);
+        }
+    }
+
+    /** Trimmed, without empty lines; null when nothing is left. */
+    String toJson(Profile p) {
+        if (p == null) return null;
+        Profile clean = new Profile(blank(p.city()), blank(p.currentTitle()),
+                p.experience() == null ? List.of() : p.experience().stream().filter(Objects::nonNull)
+                        .map(x -> new Experience(blank(x.title()), blank(x.company()), blank(x.start()), blank(x.end()), blank(x.description())))
+                        .filter(x -> x.title() != null || x.company() != null || x.description() != null).toList(),
+                p.education() == null ? List.of() : p.education().stream().filter(Objects::nonNull)
+                        .map(x -> new Education(blank(x.degree()), blank(x.school()), blank(x.year())))
+                        .filter(x -> x.degree() != null || x.school() != null).toList(),
+                words(p.languages()), words(p.skills()));
+        if (clean.equals(new Profile(null, null, List.of(), List.of(), List.of(), List.of()))) return null;
+        try {
+            return mapper.writeValueAsString(clean);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("The candidate's profile could not be saved", e);
+        }
+    }
+
+    private static List<String> words(List<String> in) {
+        return in == null ? List.of() : in.stream().map(RecruitmentService::blank).filter(Objects::nonNull).distinct().toList();
+    }
+
+    UUID openingOf(UUID orgId, UUID candidateId) {
         return jdbc.queryForList("SELECT opening_id FROM hr_candidate WHERE organization_id = ? AND id = ? AND deleted_at IS NULL", UUID.class,
                 orgId, candidateId).stream().findFirst().orElseThrow(() -> new ResourceNotFoundException("Candidate not found"));
     }
@@ -505,8 +598,8 @@ public class RecruitmentService {
         Object[] v = checked(orgId, openingId, null, r);
         UUID id = jdbc.queryForObject("""
                 INSERT INTO hr_candidate (first_name, last_name, email, phone, source, expected_salary, offered_salary, interview_at,
-                    organization_id, opening_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
-                """, UUID.class, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], orgId, openingId, user());
+                    profile, organization_id, opening_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?) RETURNING id
+                """, UUID.class, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], toJson(r.profile()), orgId, openingId, user());
         event(orgId, id, "STAGE", null, "RECEIVED", null);
         return candidate(orgId, id);
     }
@@ -521,6 +614,7 @@ public class RecruitmentService {
                 UPDATE hr_candidate SET first_name = ?, last_name = ?, email = ?, phone = ?, source = ?, expected_salary = ?, offered_salary = ?,
                     interview_at = ?, updated_at = now() WHERE id = ?
                 """, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], id);
+        if (r.profile() != null) jdbc.update("UPDATE hr_candidate SET profile = ?::jsonb WHERE id = ?", toJson(r.profile()), id);
         return candidate(orgId, id);
     }
 
@@ -528,7 +622,10 @@ public class RecruitmentService {
         String first = required(r.firstName(), "First name is required");
         String last = required(r.lastName(), "Last name is required");
         String email = blank(r.email()) == null ? null : r.email().trim().toLowerCase(Locale.ROOT);
-        if (email != null) {
+        // Two applications through the public form may share an email: correcting one of them stays possible.
+        boolean sameEmail = email != null && self != null && email.equals(jdbc.queryForList(
+                "SELECT lower(email) FROM hr_candidate WHERE id = ?", String.class, self).stream().findFirst().orElse(null));
+        if (email != null && !sameEmail) {
             Integer n = jdbc.queryForObject("SELECT count(*) FROM hr_candidate WHERE opening_id = ? AND lower(email) = ? AND deleted_at IS NULL"
                     + (self == null ? "" : " AND id <> '" + self + "'"), Integer.class, openingId, email);
             if (n != null && n > 0) throw new IllegalStateException("This person already applied to this opening");
@@ -568,7 +665,7 @@ public class RecruitmentService {
         return candidate(orgId, id);
     }
 
-    private void event(UUID orgId, UUID candidateId, String kind, String from, String to, String note) {
+    void event(UUID orgId, UUID candidateId, String kind, String from, String to, String note) {
         jdbc.update("INSERT INTO hr_candidate_event (organization_id, candidate_id, kind, from_stage, to_stage, note, created_by)"
                 + " VALUES (?, ?, ?, ?, ?, ?, ?)", orgId, candidateId, kind, from, to, note, user());
     }
@@ -578,10 +675,11 @@ public class RecruitmentService {
         mustWrite();
         UUID orgId = org();
         UUID opening = openingOf(orgId, id);
-        Map<String, Object> c = jdbc.queryForMap("SELECT first_name, last_name, cv_file_id FROM hr_candidate WHERE id = ?", id);
+        Map<String, Object> c = jdbc.queryForMap("SELECT first_name, last_name, stage, cv_file_id FROM hr_candidate WHERE id = ?", id);
         StoredFile stored = store(orgId, opening, file, "CV " + c.get("first_name") + " " + c.get("last_name"));
         jdbc.update("UPDATE hr_candidate SET cv_file_id = ?, updated_at = now() WHERE id = ?", stored.getId(), id);
-        if (c.get("cv_file_id") != null) files.delete((UUID) c.get("cv_file_id"));
+        // Once hired, the old file is one of the employee's documents: it stays there.
+        if (c.get("cv_file_id") != null && !"HIRED".equals(c.get("stage"))) files.delete((UUID) c.get("cv_file_id"));
         return candidate(orgId, id);
     }
 
@@ -593,7 +691,7 @@ public class RecruitmentService {
         return open(orgId, file);
     }
 
-    /** Removes a candidate who was not hired, and their CV file (personal data is not kept without a reason). */
+    /** Removes a candidate who was not hired, with their CV, documents and answers (personal data is not kept without a reason). */
     @Transactional
     public void deleteCandidate(UUID id) {
         mustWrite();
@@ -601,8 +699,19 @@ public class RecruitmentService {
         openingOf(orgId, id);
         Map<String, Object> c = jdbc.queryForMap("SELECT stage, cv_file_id FROM hr_candidate WHERE id = ?", id);
         if ("HIRED".equals(c.get("stage"))) throw new IllegalStateException("A hired candidate stays: the employee record points at it");
-        jdbc.update("UPDATE hr_candidate SET deleted_at = now(), cv_file_id = NULL, email = NULL, phone = NULL WHERE id = ?", id);
-        if (c.get("cv_file_id") != null) deleteFilesAfterCommit(List.of((UUID) c.get("cv_file_id")));
+        jdbc.update("UPDATE hr_candidate SET deleted_at = now(), cv_file_id = NULL, email = NULL, phone = NULL, profile = NULL WHERE id = ?", id);
+        List<UUID> gone = clearIntake(id);
+        if (c.get("cv_file_id") != null) gone.add((UUID) c.get("cv_file_id"));
+        deleteFilesAfterCommit(gone);
+    }
+
+    /** Removes what the candidate answered and sent; returns their documents' files, to delete once this is committed. */
+    private List<UUID> clearIntake(UUID candidateId) {
+        List<UUID> gone = new ArrayList<>(jdbc.queryForList(
+                "SELECT file_id FROM hr_candidate_document WHERE candidate_id = ? AND file_id IS NOT NULL", UUID.class, candidateId));
+        jdbc.update("DELETE FROM hr_candidate_document WHERE candidate_id = ?", candidateId);
+        jdbc.update("DELETE FROM hr_candidate_answer WHERE candidate_id = ?", candidateId);
+        return gone;
     }
 
     // ── Retention (step 7): personal data of candidates not hired is purged after the organization's period ──
@@ -653,7 +762,7 @@ public class RecruitmentService {
 
     /**
      * POST /recruitment/retention/purge (HR): anonymises the candidates due. Name, contact, source, salaries, interview and
-     * rejection reason are cleared, the CV file is deleted and the notes removed; the anonymous row stays so the stage
+     * rejection reason are cleared, the CV, documents and answers are deleted and the notes removed; the anonymous row stays so the stage
      * counts are still right. Refused while the organization has no period.
      */
     @Transactional
@@ -663,25 +772,43 @@ public class RecruitmentService {
         BigDecimal months = retentionMonths(orgId);
         if (months == null) throw new IllegalStateException("Set the retention period first (Payroll → Settings, CANDIDATE_RETENTION_MONTHS)");
         List<RetentionCandidate> due = due(orgId, months);
-        int removed = 0;
-        List<UUID> cvs = new ArrayList<>();
+        int removed = anonymise(due, user());
+        return new PurgeResult(due.size(), removed, retention());
+    }
+
+    /**
+     * The nightly part (see {@link CandidateRetentionJob}): the rejected candidates of the current organization whose period
+     * has passed. Those left on a filled or closed opening without being rejected wait for HR's own purge. Returns how many.
+     */
+    @Transactional
+    public int purgeRejected() {
+        UUID orgId = org();
+        BigDecimal months = retentionMonths(orgId);
+        // Under a month would delete candidates the day after they were rejected: left to HR's own purge.
+        if (months == null || months.compareTo(BigDecimal.ONE) < 0) return 0;
+        List<RetentionCandidate> due = due(orgId, months).stream().filter(c -> "REJECTED".equals(c.stage())).toList();
+        anonymise(due, null);
+        return due.size();
+    }
+
+    /** Returns how many files go with them. */
+    private int anonymise(List<RetentionCandidate> due, UUID by) {
+        List<UUID> gone = new ArrayList<>();
         for (RetentionCandidate c : due) {
             UUID cv = jdbc.queryForObject("SELECT cv_file_id FROM hr_candidate WHERE id = ?", UUID.class, c.id());
             jdbc.update("""
                     UPDATE hr_candidate SET first_name = 'Candidat', last_name = 'anonymisé', email = NULL, phone = NULL, source = NULL,
                         cv_file_id = NULL, expected_salary = NULL, offered_salary = NULL, interview_at = NULL, rejection_reason = NULL,
-                        purged_at = now(), purged_by = ?, updated_at = now()
+                        profile = NULL, purged_at = now(), purged_by = ?, updated_at = now()
                     WHERE id = ?
-                    """, user(), c.id());
+                    """, by, c.id());
             jdbc.update("DELETE FROM hr_candidate_event WHERE candidate_id = ? AND kind = 'NOTE'", c.id());
             jdbc.update("UPDATE hr_candidate_event SET note = NULL WHERE candidate_id = ?", c.id());
-            if (cv != null) {
-                cvs.add(cv);
-                removed++;
-            }
+            gone.addAll(clearIntake(c.id()));
+            if (cv != null) gone.add(cv);
         }
-        deleteFilesAfterCommit(cvs);
-        return new PurgeResult(due.size(), removed, retention());
+        deleteFilesAfterCommit(gone);
+        return gone.size();
     }
 
     /**
@@ -690,9 +817,12 @@ public class RecruitmentService {
      */
     private void deleteFilesAfterCommit(List<UUID> ids) {
         if (ids.isEmpty()) return;
+        // In a transaction of its own: after the commit, work joining the finished one is never written.
+        TransactionTemplate own = new TransactionTemplate(transactions);
+        own.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         Runnable run = () -> ids.forEach(f -> {
             try {
-                files.delete(f);
+                own.executeWithoutResult(t -> files.delete(f));
             } catch (RuntimeException e) {
                 log.warn("Candidate file {} could not be deleted: {}", f, e.getMessage());
             }
@@ -722,6 +852,9 @@ public class RecruitmentService {
         mustWrite();
         UUID orgId = org();
         UUID openingId = openingOf(orgId, id);
+        // Two people pressing Hire together: the second waits, then sees the first one's hire.
+        jdbc.queryForList("SELECT id FROM hr_opening WHERE id = ? FOR UPDATE", UUID.class, openingId);
+        jdbc.queryForList("SELECT id FROM hr_candidate WHERE id = ? FOR UPDATE", UUID.class, id);
         Map<String, Object> c = jdbc.queryForMap("SELECT * FROM hr_candidate WHERE id = ?", id);
         String stage = (String) c.get("stage");
         if ("HIRED".equals(stage)) throw new IllegalStateException("This candidate is already hired");
@@ -732,7 +865,8 @@ public class RecruitmentService {
         if (r == null || r.hireDate() == null) throw new IllegalArgumentException("Give the hire date");
         BigDecimal salary = r.salary() != null ? r.salary() : c.get("offered_salary") != null ? (BigDecimal) c.get("offered_salary") : o.plannedSalary();
         if (salary == null || salary.signum() <= 0) throw new IllegalArgumentException("Give the monthly salary");
-        HrDtos.ProfileRequest profile = new HrDtos.ProfileRequest(null, null, null, o.weeklyHours(), null, null, o.gradeId(), o.orgUnitId(),
+        Profile known = fromJson(c.get("profile") == null ? null : c.get("profile").toString());
+        HrDtos.ProfileRequest profile = new HrDtos.ProfileRequest(known == null ? null : known.city(), null, null, o.weeklyHours(), null, null, o.gradeId(), o.orgUnitId(),
                 o.workMode(), o.remoteDays(), null, null, blank(r.bracketReason()), "Recrutement : " + o.title(), o.timeBasis(), o.schedule());
         PayrollDtos.EmployeeRequest req = new PayrollDtos.EmployeeRequest((String) c.get("first_name"), (String) c.get("last_name"),
                 blank(r.cin()), null, o.title(), o.orgUnitName(), o.contractType(), r.hireDate(), null, salary, null,
@@ -741,6 +875,7 @@ public class RecruitmentService {
         PayrollDtos.Employee e = employees.save(null, req);
         jdbc.update("UPDATE hr_candidate SET stage = 'HIRED', stage_changed_at = now(), employee_id = ?, hired_at = now(), rejection_reason = NULL,"
                 + " updated_at = now() WHERE id = ?", e.id(), id);
+        carryDocuments(orgId, id, (UUID) c.get("cv_file_id"), e.id(), e.firstName() + " " + e.lastName());
         event(orgId, id, "STAGE", stage, "HIRED", null);
         String openingStatus = o.status();
         if (o.hired() + 1 >= o.positions()) {
@@ -748,6 +883,23 @@ public class RecruitmentService {
             openingStatus = "FILLED";
         }
         return new HireResult(candidate(orgId, id), e.id(), e.firstName() + " " + e.lastName(), openingStatus, false, null);
+    }
+
+    /** The CV and the documents sent become the employee's: same files, moved to their folder and listed in their documents. */
+    private void carryDocuments(UUID orgId, UUID candidateId, UUID cv, UUID employeeId, String employeeName) {
+        record Carried(UUID file, String kind, String title) {}
+        List<Carried> all = new ArrayList<>(jdbc.query(
+                "SELECT file_id, kind, label FROM hr_candidate_document WHERE candidate_id = ? AND file_id IS NOT NULL ORDER BY position",
+                (rs, i) -> new Carried(rs.getObject("file_id", UUID.class), rs.getString("kind"), rs.getString("label")), candidateId));
+        if (cv != null) all.add(new Carried(cv, "OTHER", "CV"));
+        if (all.isEmpty()) return;
+        UUID folder = drive.employeeFolder(orgId, employeeId, employeeName).getId();
+        for (Carried d : all) {
+            jdbc.update("UPDATE stored_file SET owner_entity_type = 'EMPLOYEE', owner_entity_id = ?, folder_id = ?, description = ?"
+                    + " WHERE organization_id = ? AND id = ?", employeeId, folder, d.title(), orgId, d.file());
+            jdbc.update("INSERT INTO hr_document (organization_id, employee_id, file_id, kind, title, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)",
+                    orgId, employeeId, d.file(), d.kind(), d.title(), user());
+        }
     }
 
     // ── Helpers ──
@@ -764,17 +916,17 @@ public class RecruitmentService {
         return v.setScale(2, RoundingMode.HALF_UP);
     }
 
-    private static String upper(String s, String fallback) {
+    static String upper(String s, String fallback) {
         return s == null || s.isBlank() ? fallback : s.trim().toUpperCase(Locale.ROOT);
     }
 
-    private static String required(String s, String message) {
+    static String required(String s, String message) {
         String v = blank(s);
         if (v == null) throw new IllegalArgumentException(message);
         return v;
     }
 
-    private static String blank(String s) {
+    static String blank(String s) {
         return s == null || s.isBlank() ? null : s.trim();
     }
 }
