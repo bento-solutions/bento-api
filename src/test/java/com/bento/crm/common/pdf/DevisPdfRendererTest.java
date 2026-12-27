@@ -55,6 +55,46 @@ class DevisPdfRendererTest {
         assertThat(text).contains("DEV-", "1 000,00", "1 200,00 MAD", "Document émis par Bento CRM.");
     }
 
+    @Test
+    void aDevisWithoutVatEndsOnTheAmountBeforeTaxWhateverRateALineCarries() throws Exception {
+        Proposal p = sampleProposal();
+        p.setWithVat(false);
+        p.setLines(List.of(
+                Map.of("product", "Pilotage de la société", "qty", 1, "unitPrice", 9000),
+                Map.of("product", "Portail client", "qty", 2, "unitPrice", 3000, "vatRate", 0.10)));
+        byte[] pdf = DevisPdfRenderer.render(p, sampleClient(), sampleOrg(), sampleBranding());
+
+        String preview = System.getProperty("devis.preview.novat");
+        if (preview != null) Files.write(Path.of(preview), pdf);
+
+        String text = flat(new PdfTextExtractor(new PdfReader(pdf)).getTextFromPage(1));
+        assertThat(text).contains("Total à payer", "15 000,00 MAD", "Quinze mille dirhams (15 000,00 MAD).");
+        assertThat(text).doesNotContain("TVA", "TTC", "Total HT", "taxes comprises", "18 000,00", "17 400,00");
+    }
+
+    @Test
+    void aLinesOwnRateStillCountsWithVat() throws Exception {
+        Proposal p = sampleProposal();
+        p.setLines(List.of(
+                Map.of("product", "A", "qty", 1, "unitPrice", 9000),
+                Map.of("product", "B", "qty", 2, "unitPrice", 3000, "vatRate", 0.10)));
+        String text = flat(new PdfTextExtractor(new PdfReader(
+                DevisPdfRenderer.render(p, null, null, null))).getTextFromPage(1));
+        assertThat(text).contains("Total HT", "15 000,00 MAD", "TVA 10", "600,00 MAD", "TVA 20", "1 800,00 MAD",
+                "Total TTC", "17 400,00 MAD");
+    }
+
+    @Test
+    void aDevisWithoutVatNorLinesPrintsItsAmountAsTheTotal() throws Exception {
+        Proposal p = sampleProposal();
+        p.setWithVat(false);
+        p.setLines(null);
+        p.setOpportunityValue(new BigDecimal("1000"));
+        String text = flat(new PdfTextExtractor(new PdfReader(
+                DevisPdfRenderer.render(p, null, null, null))).getTextFromPage(1));
+        assertThat(text).contains("Total à payer", "Mille dirhams (1 000,00 MAD).").doesNotContain("1 200,00", "TTC");
+    }
+
     /** The extracted text with every run of spaces, no-break ones included, as one space. */
     private static String flat(String text) {
         return text.replaceAll("[\\s\\p{Z}]+", " ");

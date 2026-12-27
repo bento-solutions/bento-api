@@ -5,8 +5,12 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.lowagie.text.pdf.PdfReader;
 import com.lowagie.text.pdf.parser.PdfTextExtractor;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -17,6 +21,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /** A devis keeps the lines and introduction the sales form sends, gets a number, and prints them. */
 class ProposalPdfTest extends IntegrationTestBase {
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     private static final String PROPOSAL = """
             {
@@ -68,6 +75,62 @@ class ProposalPdfTest extends IntegrationTestBase {
         assertThat(text).contains("DEVIS", number, "Plateforme de pilotage", "Mise en place du CRM en deux phases.",
                 "Phase 1", "Encaissements", "Phase 2", "QTÉ", "15 000,00 MAD", "3 000,00 MAD", "18 000,00 MAD",
                 "Dix-huit mille dirhams toutes taxes comprises", "Bon pour accord");
+    }
+
+    @Test
+    void theVatChoiceIsKeptAndDefaultsToWithVat() throws Exception {
+        String token = signUpAndLogin();
+        String partnerId = createClient(token);
+        String plain = PROPOSAL.formatted(partnerId);
+        String without = plain.replaceFirst("\\{", "{\"withVat\": false,");
+        String with = plain.replaceFirst("\\{", "{\"withVat\": true,");
+
+        // Not sent: with VAT.
+        String id = objectMapper.readTree(send(post("/proposals"), token, plain)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.withVat").value(true))
+                .andReturn().getResponse().getContentAsString()).get("id").asText();
+
+        send(patch("/proposals/" + id), token, without).andExpect(status().isOk())
+                .andExpect(jsonPath("$.withVat").value(false));
+        mockMvc.perform(get("/proposals/" + id).header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.withVat").value(false));
+        mockMvc.perform(get("/proposals").header("Authorization", "Bearer " + token))
+                .andExpect(jsonPath("$.content[0].withVat").value(false));
+        assertThat(pdfText(id, token)).contains("Total à payer", "Quinze mille dirhams (15 000,00 MAD).")
+                .doesNotContain("TVA", "TTC", "18 000,00");
+
+        send(patch("/proposals/" + id), token, with).andExpect(status().isOk())
+                .andExpect(jsonPath("$.withVat").value(true));
+        assertThat(pdfText(id, token)).contains("Total HT", "Total TTC", "18 000,00 MAD");
+
+        send(post("/proposals"), token, without).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.withVat").value(false));
+    }
+
+    @Test
+    void aRowWrittenWithoutTheColumnIsWithVat() throws Exception {
+        String token = signUpAndLogin();
+        String id = objectMapper.readTree(send(post("/proposals"), token, PROPOSAL.formatted(createClient(token)))
+                .andReturn().getResponse().getContentAsString()).get("id").asText();
+        java.util.UUID copy = java.util.UUID.randomUUID();
+        jdbc.update("INSERT INTO proposal (id, organization_id, partner_id, title, status, created_at, updated_at)"
+                + " SELECT ?, organization_id, partner_id, title, status, created_at, updated_at FROM proposal WHERE id = ?",
+                copy, java.util.UUID.fromString(id));
+        mockMvc.perform(get("/proposals/" + copy).header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.withVat").value(true));
+    }
+
+    private ResultActions send(MockHttpServletRequestBuilder request, String token, String body) throws Exception {
+        return mockMvc.perform(request.header("Authorization", "Bearer " + token)
+                .contentType(MediaType.APPLICATION_JSON).content(body));
+    }
+
+    private String pdfText(String id, String token) throws Exception {
+        byte[] pdf = mockMvc.perform(get("/proposals/" + id + "/pdf").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        return new PdfTextExtractor(new PdfReader(pdf)).getTextFromPage(1).replaceAll("[\\s\\p{Z}]+", " ");
     }
 
     private String createClient(String token) throws Exception {
