@@ -77,6 +77,7 @@ public class ProposalService {
         proposal.setConfirmedAt(request.getConfirmedAt());
         proposal.setSentAt(request.getSentAt());
         proposal.setIntroduction(request.getIntroduction());
+        proposal.setWithVat(!Boolean.FALSE.equals(request.getWithVat()));
         proposal.setLines(request.getLines());
     }
 

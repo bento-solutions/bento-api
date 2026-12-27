@@ -52,5 +52,8 @@ public class CreateProposalRequest {
 
     private String introduction;
 
+    /** False sends the devis without VAT; left out means with VAT. */
+    private Boolean withVat;
+
     private List<Map<String, Object>> lines;
 }
