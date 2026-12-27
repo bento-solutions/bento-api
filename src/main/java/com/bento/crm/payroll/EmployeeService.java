@@ -34,6 +34,7 @@ public class EmployeeService {
     private final JdbcTemplate jdbc;
     private final LedgerCostCenterRepository costCenters;
     private final HrService hr;
+    private final FamilyService families;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -44,15 +45,17 @@ public class EmployeeService {
         Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), null);
         Map<UUID, HrDtos.Profile> profiles = new HashMap<>(hr.profiles(org(), null));
         profiles.replaceAll((id, p) -> p.withoutPrivateDetails());
+        Map<UUID, FamilyRules.Situation> family = families.current(org(), null);
         return jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.deleted_at IS NULL ORDER BY e.last_name, e.first_name",
-                (rs, i) -> map(rs, LocalDate.now(), allowances, profiles), org());
+                (rs, i) -> map(rs, LocalDate.now(), allowances, profiles, family), org());
     }
 
     public PayrollDtos.Employee get(UUID id) {
         Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), id);
         Map<UUID, HrDtos.Profile> profiles = hr.profiles(org(), id);
+        Map<UUID, FamilyRules.Situation> family = families.current(org(), id);
         List<PayrollDtos.Employee> found = jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.id = ? AND e.deleted_at IS NULL",
-                (rs, i) -> map(rs, LocalDate.now(), allowances, profiles), org(), id);
+                (rs, i) -> map(rs, LocalDate.now(), allowances, profiles, family), org(), id);
         if (found.isEmpty()) throw new ResourceNotFoundException("Employee not found");
         return found.get(0);
     }
@@ -109,11 +112,15 @@ public class EmployeeService {
         UUID gradeBefore = null;
         BigDecimal salaryBefore = null;
         if (!isNew) {
-            List<Object[]> old = jdbc.query("SELECT grade_id, monthly_gross FROM employee WHERE organization_id = ? AND id = ? AND deleted_at IS NULL",
-                    (rs, i) -> new Object[]{rs.getObject(1, UUID.class), rs.getBigDecimal(2)}, orgId, id);
+            List<Object[]> old = jdbc.query("SELECT grade_id, monthly_gross, dependents, marital_status FROM employee WHERE organization_id = ? AND id = ? AND deleted_at IS NULL",
+                    (rs, i) -> new Object[]{rs.getObject(1, UUID.class), rs.getBigDecimal(2), rs.getInt(3), rs.getString(4)}, orgId, id);
             if (old.isEmpty()) throw new ResourceNotFoundException("Employee not found");
             gradeBefore = (UUID) old.get(0)[0];
             salaryBefore = (BigDecimal) old.get(0)[1];
+            // Worked out from the family records: a form sends the worked-out values back, the typed ones stay as they were.
+            FamilyRules.Situation family = families.current(orgId, id).getOrDefault(id, FamilyRules.Situation.TYPED);
+            if (family.dependents() != null) dependents = (Integer) old.get(0)[2];
+            if (family.maritalStatus() != null) marital = (String) old.get(0)[3];
         }
         Object[] values = {first, last, blank(r.cin()) == null ? null : blank(r.cin()).toUpperCase(Locale.ROOT), blank(r.cnssNumber()),
                 blank(r.jobTitle()), blank(r.department()), contract, r.hireDate(), r.exitDate(), gross, r.costCenterId(),
@@ -202,18 +209,20 @@ public class EmployeeService {
     }
 
     static PayrollDtos.Employee map(ResultSet rs, LocalDate today, Map<UUID, List<PayrollDtos.AllowanceDto>> allowances,
-                                    Map<UUID, HrDtos.Profile> profiles) throws SQLException {
+                                    Map<UUID, HrDtos.Profile> profiles, Map<UUID, FamilyRules.Situation> families) throws SQLException {
         LocalDate exit = rs.getObject("exit_date", LocalDate.class);
         UUID id = rs.getObject("id", UUID.class);
+        FamilyRules.Situation family = families.getOrDefault(id, FamilyRules.Situation.TYPED);
         return new PayrollDtos.Employee(id, rs.getString("first_name"), rs.getString("last_name"),
                 rs.getString("cin"), rs.getString("cnss_number"), rs.getString("job_title"), rs.getString("department"),
                 rs.getString("contract_type"), rs.getObject("hire_date", LocalDate.class), exit, rs.getBigDecimal("monthly_gross"),
                 rs.getObject("cost_center_id", UUID.class), rs.getString("cc_code"), rs.getString("cc_name"), rs.getString("email"),
                 rs.getString("phone"), rs.getString("notes"), exit == null || exit.isAfter(today),
-                rs.getInt("dependents"), rs.getString("marital_status"), rs.getObject("seniority_date", LocalDate.class),
+                family.dependents() == null ? rs.getInt("dependents") : family.dependents(),
+                family.maritalStatus() == null ? rs.getString("marital_status") : family.maritalStatus(), rs.getObject("seniority_date", LocalDate.class),
                 allowances.getOrDefault(id, List.of()), rs.getString("cimr_number"), rs.getBigDecimal("cimr_employee_rate"),
                 rs.getBigDecimal("cimr_employer_rate"), rs.getBigDecimal("ir_home_loan_interest"), rs.getBigDecimal("ir_voluntary_pension"),
-                profiles.get(id));
+                profiles.get(id), family.dependents() != null, family.maritalStatus() != null);
     }
 
     private static String required(String s, String message) {
