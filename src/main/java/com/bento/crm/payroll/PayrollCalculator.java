@@ -35,18 +35,29 @@ public class PayrollCalculator {
     private static final Set<String> MAYBE_EXEMPT = Set.of("ANAPEC", "INTERN");
 
     private final JdbcTemplate jdbc;
+    private final FamilyService families;
 
     /** What the calculator needs of an employee. */
     public record Staff(UUID id, String name, String contractType, LocalDate hired, LocalDate left, BigDecimal monthlyGross,
                         int dependents, UUID costCenterId) {}
 
     public List<Staff> staff(UUID orgId) {
+        return staff(orgId, YearMonth.now());
+    }
+
+    /** With the dependants of that month where the family is recorded, the typed number otherwise. */
+    private List<Staff> staff(UUID orgId, YearMonth month) {
+        Map<UUID, FamilyRules.Situation> family = families.situations(orgId, null, month, month.atEndOfMonth());
         return jdbc.query("""
                 SELECT id, first_name, last_name, contract_type, hire_date, exit_date, monthly_gross, dependents, cost_center_id
                 FROM employee WHERE organization_id = ? AND deleted_at IS NULL AND monthly_gross > 0 ORDER BY last_name, first_name
                 """, (rs, i) -> new Staff(rs.getObject("id", UUID.class), rs.getString("first_name") + " " + rs.getString("last_name"),
                 rs.getString("contract_type"), rs.getObject("hire_date", LocalDate.class), rs.getObject("exit_date", LocalDate.class),
-                rs.getBigDecimal("monthly_gross"), rs.getInt("dependents"), rs.getObject("cost_center_id", UUID.class)), orgId);
+                rs.getBigDecimal("monthly_gross"), dependents(family.get(rs.getObject("id", UUID.class)), rs.getInt("dependents")), rs.getObject("cost_center_id", UUID.class)), orgId);
+    }
+
+    private static int dependents(FamilyRules.Situation s, int typed) {
+        return s == null || s.dependents() == null ? typed : s.dependents();
     }
 
     /** GET /payroll-runs/compute?period=YYYY-MM for the current organization. */
@@ -57,7 +68,7 @@ public class PayrollCalculator {
         } catch (DateTimeParseException e) {
             throw new IllegalArgumentException("The period must be YYYY-MM");
         }
-        return compute(staff(TenantContext.getCurrentOrganizationId()), month);
+        return compute(staff(TenantContext.getCurrentOrganizationId(), month), month);
     }
 
     public static PayrollDtos.Computation compute(List<Staff> staff, YearMonth month) {

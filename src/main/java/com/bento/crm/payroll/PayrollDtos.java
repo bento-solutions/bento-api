@@ -50,14 +50,18 @@ public final class PayrollDtos {
         }
     }
 
-    /** active: no exit date, or one still ahead. */
+    /**
+     * active: no exit date, or one still ahead. dependentsFromFamily / maritalFromFamily: worked out from the family records
+     * (V77), not typed; a request's own value is then ignored.
+     */
     public record Employee(UUID id, String firstName, String lastName, String cin, String cnssNumber, String jobTitle,
                            String department, String contractType, LocalDate hireDate, LocalDate exitDate,
                            BigDecimal monthlyGross, UUID costCenterId, String costCenterCode, String costCenterName,
                            String email, String phone, String notes, boolean active, int dependents,
                            String maritalStatus, LocalDate seniorityDate, List<AllowanceDto> allowances,
                            String cimrNumber, BigDecimal cimrEmployeeRate, BigDecimal cimrEmployerRate,
-                           BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension, HrDtos.Profile profile) {}
+                           BigDecimal irHomeLoanInterest, BigDecimal irVoluntaryPension, HrDtos.Profile profile,
+                           boolean dependentsFromFamily, boolean maritalFromFamily) {}
 
     public static final Set<String> MARITAL_STATUSES = Set.of("SINGLE", "MARRIED", "DIVORCED", "WIDOWED");
 

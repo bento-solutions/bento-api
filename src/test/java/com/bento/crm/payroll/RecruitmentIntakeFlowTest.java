@@ -238,7 +238,9 @@ class RecruitmentIntakeFlowTest extends IntegrationTestBase {
         json(send(link, application("Amine", "AMINE@example.com", answers, true)).file(cv).file(id), null, null, 201);
         list = json(get("/recruitment/openings/" + opening + "/candidates"), admin, null, 200);
         assertThat(list).hasSize(2).allMatch(x -> x.get("duplicate").asBoolean());
-        json(put("/recruitment/candidates/" + amine), admin, "{\"firstName\": \"Amine\", \"lastName\": \"Tazi\", \"email\": \"amine@example.com\", \"phone\": \"0661000001\"}", 200);
+        json(put("/recruitment/candidates/" + amine), admin, """
+                {"firstName": "Amine", "lastName": "Tazi", "email": "amine@example.com", "phone": "0661000001", "profile": {"city": "Rabat",
+                 "education": [{"degree": "Master commerce", "school": "ENCG Settat", "year": "2015"}, {"degree": "Licence", "school": null, "year": "2010 - 2013"}]}}""", 200);
 
         // HR opens and checks the document. Someone without HR rights does neither, and another organization finds nothing.
         String doc = c.get("documents").get(0).get("id").asText();
@@ -274,6 +276,14 @@ class RecruitmentIntakeFlowTest extends IntegrationTestBase {
         assertThat(docs.get(0)).containsEntry("kind", "CIN").containsEntry("title", "Copie de la CIN").containsEntry("owner", emp);
         assertThat(docs.get(1)).containsEntry("kind", "OTHER").containsEntry("title", "CV").containsEntry("owner_entity_type", "EMPLOYEE");
         json(post(hire), admin, "{\"hireDate\": \"2027-02-01\"}", 409);
+        // The education on the candidate is the employee's, as the reason for recruitment.
+        JsonNode studies = json(get("/employees/" + emp + "/qualifications"), admin, null, 200);
+        assertThat(studies).hasSize(2).allMatch(q -> q.get("category").asText().equals("RECRUITMENT"));
+        assertThat(studies.get(0).get("title").asText()).isEqualTo("Master commerce");
+        assertThat(studies.get(0).get("school").asText()).isEqualTo("ENCG Settat");
+        assertThat(studies.get(0).get("obtainedYear").asInt()).isEqualTo(2015);
+        assertThat(studies.get(1).get("obtainedYear").asInt()).isEqualTo(2013);
+        assertThat(studies.get(1).get("comment").asText()).isEqualTo("2010 - 2013");
 
         // Filled: the form is closed.
         json(get("/public/applications/" + link), null, null, 404);

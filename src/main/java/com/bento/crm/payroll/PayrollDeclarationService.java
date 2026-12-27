@@ -53,6 +53,7 @@ public class PayrollDeclarationService {
 
     private final JdbcTemplate jdbc;
     private final PayrollParameterService parameters;
+    private final FamilyService families;
 
     private static UUID org() { return TenantContext.getCurrentOrganizationId(); }
 
@@ -734,6 +735,7 @@ public class PayrollDeclarationService {
                 int sickUnpaid, BigDecimal base, BigDecimal cnssBase, BigDecimal proRate, BigDecimal homeLoan, BigDecimal pension) {}
 
     private List<Slip> slips(UUID orgId, String from, String to) {
+        Map<UUID, FamilyRules.Situation> family = families.current(orgId, null);
         return jdbc.query("""
                 SELECT r.period, p.*, e.first_name, e.last_name, e.address AS employee_address,
                        coalesce(nullif(e.cin, ''), p.cin) AS id_cin, coalesce(nullif(e.cnss_number, ''), p.cnss_number) AS id_cnss,
@@ -750,13 +752,18 @@ public class PayrollDeclarationService {
                 ORDER BY r.period, e.last_name, e.first_name
                 """, (rs, i) -> new Slip(rs.getString("period"), rs.getObject("employee_id", UUID.class), rs.getString("employee_name"),
                 rs.getString("first_name"), rs.getString("last_name"), rs.getString("employee_address"), rs.getString("id_cin"),
-                rs.getString("id_cnss"), rs.getString("id_marital"), rs.getInt("dependents"), rs.getString("contract_type"),
+                rs.getString("id_cnss"), marital(family.get(rs.getObject("employee_id", UUID.class)), rs.getString("id_marital")), rs.getInt("dependents"), rs.getString("contract_type"),
                 rs.getBigDecimal("gross"), rs.getBigDecimal("gross_cnss"), rs.getBigDecimal("non_taxable"), rs.getBigDecimal("cnss_employee"),
                 rs.getBigDecimal("amo_employee"), z(rs.getBigDecimal("cimr_employee")), rs.getBigDecimal("pro_expenses"),
                 rs.getBigDecimal("net_taxable"), rs.getBigDecimal("ir"), rs.getBigDecimal("family_deduction"), rs.getInt("days_worked"),
                 rs.getInt("days_in_month"), rs.getBigDecimal("other_absence_days"), rs.getInt("sick_days_cnss"), rs.getInt("sick_days_unpaid"),
                 z(rs.getBigDecimal("base_amount")), rs.getBigDecimal("cnss_base"), rs.getBigDecimal("pro_rate"), z(rs.getBigDecimal("home_loan")),
                 z(rs.getBigDecimal("pension"))), orgId, from, to);
+    }
+
+    /** As the family records say now, when there is a marriage in them. */
+    private static String marital(FamilyRules.Situation family, String recorded) {
+        return family == null || family.maritalStatus() == null ? recorded : family.maritalStatus();
     }
 
     // ── Small helpers ──

@@ -127,11 +127,12 @@ public class HrDocumentService {
         return get(id);
     }
 
-    /** Deletes the file; the record that there was one stays (and a sick leave pointing at it loses its certificate link). */
+    /** Deletes the file; the record that there was one stays (and a sick leave pointing at it loses its certificate link, a qualification its proof). */
     @Transactional
     public void delete(UUID id) {
         Document d = get(id);
         jdbc.update("UPDATE hr_sick_leave SET document_id = NULL WHERE document_id = ?", id);
+        jdbc.update("UPDATE hr_qualification SET document_id = NULL WHERE document_id = ?", id);
         jdbc.update("UPDATE hr_document SET deleted_at = now(), deleted_by = ?, file_id = NULL WHERE id = ?",
                 PayrollParameterService.currentUser(), id);
         if (d.fileId() != null) files.delete(d.fileId());

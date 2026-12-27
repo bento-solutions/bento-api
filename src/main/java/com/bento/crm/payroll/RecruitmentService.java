@@ -60,6 +60,7 @@ public class RecruitmentService {
     private final HrService hr;
     private final EmployeeService employees;
     private final PayrollSimulationService simulations;
+    private final QualificationService qualifications;
     private final DriveService drive;
     private final FileStorageService files;
     private final StoredFileRepository fileRepository;
@@ -844,8 +845,8 @@ public class RecruitmentService {
     /**
      * Creates the employee from the opening (title, department, grade, contract, hours, work mode) and the candidate (name,
      * contact, salary offered). The manager comes from the department in Hierarchies. The candidate becomes HIRED; when
-     * every position is hired, the opening is FILLED. The account invitation, if asked, is sent afterwards (see the
-     * controller): it is not part of this transaction.
+     * every position is hired, the opening is FILLED. The education on the candidate becomes their qualifications. The
+     * account invitation, if asked, is sent afterwards (see the controller): it is not part of this transaction.
      */
     @Transactional
     public HireResult hire(UUID id, HireRequest r) {
@@ -876,6 +877,7 @@ public class RecruitmentService {
         jdbc.update("UPDATE hr_candidate SET stage = 'HIRED', stage_changed_at = now(), employee_id = ?, hired_at = now(), rejection_reason = NULL,"
                 + " updated_at = now() WHERE id = ?", e.id(), id);
         carryDocuments(orgId, id, (UUID) c.get("cv_file_id"), e.id(), e.firstName() + " " + e.lastName());
+        qualifications.carry(orgId, e.id(), known == null ? null : known.education());
         event(orgId, id, "STAGE", stage, "HIRED", null);
         String openingStatus = o.status();
         if (o.hired() + 1 >= o.positions()) {

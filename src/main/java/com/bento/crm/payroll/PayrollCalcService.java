@@ -50,6 +50,7 @@ public class PayrollCalcService {
     private final PayrollAccountService accounts;
     private final HrService hr;
     private final HrLeaveService leave;
+    private final FamilyService families;
 
     private static UUID org() {
         return TenantContext.getCurrentOrganizationId();
@@ -404,13 +405,18 @@ public class PayrollCalcService {
                     rs.getString("label"), rs.getBigDecimal("amount"), rs.getBoolean("taxable"), rs.getBoolean("cnss_subject"),
                     orTaxable(rs, "in_seniority_base"), orTaxable(rs, "in_overtime_base")));
         }, orgId);
+        Map<UUID, FamilyRules.Situation> families = this.families.situations(orgId, null, month, month.atEndOfMonth());
         return jdbc.query("""
                 SELECT * FROM employee WHERE organization_id = ? AND deleted_at IS NULL AND monthly_gross > 0
                     AND hire_date <= ? AND (exit_date IS NULL OR exit_date >= ?) ORDER BY last_name, first_name
                 """, (rs, i) -> {
             UUID id = rs.getObject("id", UUID.class);
+            // From the family records when there are some, as typed otherwise.
+            FamilyRules.Situation family = families.getOrDefault(id, FamilyRules.Situation.TYPED);
             return new PayrollEngine.EmployeeInput(id, rs.getString("first_name") + " " + rs.getString("last_name"), rs.getString("cin"),
-                    rs.getString("cnss_number"), rs.getString("job_title"), rs.getString("marital_status"), rs.getInt("dependents"),
+                    rs.getString("cnss_number"), rs.getString("job_title"),
+                    family.maritalStatus() == null ? rs.getString("marital_status") : family.maritalStatus(),
+                    family.dependents() == null ? rs.getInt("dependents") : family.dependents(),
                     rs.getObject("hire_date", LocalDate.class), rs.getObject("exit_date", LocalDate.class),
                     rs.getObject("seniority_date", LocalDate.class), rs.getString("contract_type"),
                     rs.getObject("cost_center_id", UUID.class), rs.getBigDecimal("monthly_gross"), allowances.getOrDefault(id, List.of()),

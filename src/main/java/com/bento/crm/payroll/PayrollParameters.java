@@ -30,6 +30,12 @@ public final class PayrollParameters {
     public static final String PRO_EXPENSES_CAP_YEAR = "PRO_EXPENSES_CAP_YEAR";
     public static final String FAMILY_DEDUCTION_PER_DEPENDANT = "FAMILY_DEDUCTION_PER_DEPENDANT";
     public static final String FAMILY_DEDUCTION_MAX = "FAMILY_DEDUCTION_MAX";
+    /** Up to which age a child counts for the family deduction; a disabled child has no limit. */
+    public static final String FAMILY_DEDUCTION_CHILD_MAX_AGE = "FAMILY_DEDUCTION_CHILD_MAX_AGE";
+    /** The CNSS family allowance (V77): information on the family tab, never read by the calculation. */
+    public static final String FAMILY_ALLOWANCE_PER_CHILD_MONTH = "FAMILY_ALLOWANCE_PER_CHILD_MONTH";
+    public static final String FAMILY_ALLOWANCE_CHILD_MAX_AGE = "FAMILY_ALLOWANCE_CHILD_MAX_AGE";
+    public static final String FAMILY_ALLOWANCE_DISABLED_FOR_LIFE = "FAMILY_ALLOWANCE_DISABLED_FOR_LIFE";
     public static final String SMIG_HOURLY = "SMIG_HOURLY";
     public static final String TRANSPORT_EXEMPT_CAP_MONTH = "TRANSPORT_EXEMPT_CAP_MONTH";
     public static final String MEAL_EXEMPT_CAP_MONTH = "MEAL_EXEMPT_CAP_MONTH";
