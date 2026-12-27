@@ -67,6 +67,11 @@ public class Proposal extends BaseTenantEntity {
     @Column(columnDefinition = "text")
     private String introduction;
 
+    /** False: sent without VAT. No line is taxed, whatever rate it carries, and the total is the amount before tax. */
+    @Builder.Default
+    @Column(nullable = false)
+    private boolean withVat = true;
+
     /** The lines as the sales form sends them: product, description, qty, unitPrice, optional vatRate. */
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(columnDefinition = "jsonb")

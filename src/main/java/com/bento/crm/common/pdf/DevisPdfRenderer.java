@@ -43,8 +43,9 @@ import java.util.TreeMap;
 /**
  * The devis (quote) PDF: a gradient rule, the logo and company, a large DEVIS with its number,
  * date and validity; the issuer and client cards; the subject with its introduction; the lines
- * with their bullet points; the amount in words beside the totals and the accent Total TTC; the
- * bank details beside the signature boxes; and the legal footer on every page.
+ * with their bullet points; the amount in words beside the totals and the accent Total TTC (a
+ * single Total à payer when the devis is without VAT); the bank details beside
+ * the signature boxes; and the legal footer on every page.
  *
  * <p>Only what the organization filled in is printed: a missing ICE, RIB or logo leaves its line
  * out, it is never invented. The IBAN is computed from the Moroccan RIB (ISO 13616 check digits)
@@ -329,18 +330,23 @@ final class DevisPdfRenderer {
         return cell;
     }
 
+    /**
+     * With VAT: HT, the VAT per rate and Total TTC. Without VAT the lines' rates are ignored and the
+     * amount before tax is the total to pay, on its own.
+     */
     private PdfPTable totals(List<Line> lines) {
+        boolean withVat = proposal.isWithVat();
         Map<BigDecimal, BigDecimal> baseByRate = new TreeMap<>();
         BigDecimal ht = BigDecimal.ZERO;
         for (Line l : lines) {
             ht = ht.add(l.total());
-            baseByRate.merge(l.vatRate, l.total(), BigDecimal::add);
+            if (withVat) baseByRate.merge(l.vatRate, l.total(), BigDecimal::add);
         }
         BigDecimal vat = BigDecimal.ZERO;
         for (Map.Entry<BigDecimal, BigDecimal> e : baseByRate.entrySet()) {
             vat = vat.add(e.getValue().multiply(e.getKey()).setScale(2, RoundingMode.HALF_UP));
         }
-        BigDecimal ttc = ht.add(vat);
+        BigDecimal toPay = ht.add(vat);
 
         PdfPTable t = table(new float[]{50, 6, 44});
         t.setKeepTogether(true);
@@ -349,8 +355,8 @@ final class DevisPdfRenderer {
         PdfPCell words = plain();
         words.addElement(para("Arrêté le présent devis à la somme de :", font(false, 9.5f, TEXT), 14, 0));
         Paragraph amount = new Paragraph(15);
-        amount.add(new Chunk(capitalize(AmountInWords.dirhams(ttc)) + " toutes taxes comprises", font(true, 9.5f, INK)));
-        amount.add(new Chunk(" (" + money(ttc) + " MAD TTC).", font(false, 9.5f, TEXT)));
+        amount.add(new Chunk(capitalize(AmountInWords.dirhams(toPay)) + (withVat ? " toutes taxes comprises" : ""), font(true, 9.5f, INK)));
+        amount.add(new Chunk(" (" + money(toPay) + (withVat ? " MAD TTC)." : " MAD)."), font(false, 9.5f, TEXT)));
         amount.setSpacingBefore(1);
         words.addElement(amount);
         Font small = font(false, 8.5f, TEXT);
@@ -363,28 +369,35 @@ final class DevisPdfRenderer {
         t.addCell(plain());
 
         PdfPCell box = plain();
-        PdfPTable rows = table(new float[]{55, 45});
-        totalRow(rows, "Total HT", money(ht) + " MAD");
-        for (Map.Entry<BigDecimal, BigDecimal> e : baseByRate.entrySet()) {
-            BigDecimal v = e.getValue().multiply(e.getKey()).setScale(2, RoundingMode.HALF_UP);
-            totalRow(rows, "TVA " + percent(e.getKey()), money(v) + " MAD");
+        if (withVat) {
+            PdfPTable rows = table(new float[]{55, 45});
+            totalRow(rows, "Total HT", money(ht) + " MAD");
+            for (Map.Entry<BigDecimal, BigDecimal> e : baseByRate.entrySet()) {
+                BigDecimal v = e.getValue().multiply(e.getKey()).setScale(2, RoundingMode.HALF_UP);
+                totalRow(rows, "TVA " + percent(e.getKey()), money(v) + " MAD");
+            }
+            box.addElement(rows);
         }
-        box.addElement(rows);
 
         PdfPTable grand = table(new float[]{42, 58});
         grand.setSpacingBefore(8);
         PdfPCell holder = plain();
         holder.setColspan(2);
         holder.setCellEvent(new RoundedBox(accent, null, 6));
-        PdfPTable inner = table(new float[]{42, 58});
-        PdfPCell gl = plain(new Phrase("Total TTC", font(true, 13, Color.WHITE)));
+        // "Total à payer" is longer than "Total TTC": a smaller label keeps it on one line.
+        PdfPTable inner = table(withVat ? new float[]{42, 58} : new float[]{43, 57});
+        PdfPCell gl = plain(new Phrase(withVat ? "Total TTC" : "Total à payer", font(true, withVat ? 13 : 10.5f, Color.WHITE)));
         gl.setBorder(Rectangle.RIGHT);
         gl.setBorderColor(mix(accent, Color.WHITE, 0.3f));
         gl.setBorderWidth(0.75f);
         gl.setPadding(12);
         gl.setPaddingLeft(16);
+        if (!withVat) {
+            gl.setPaddingRight(4);
+            gl.setVerticalAlignment(Element.ALIGN_MIDDLE);
+        }
         inner.addCell(gl);
-        PdfPCell gv = plain(new Phrase(money(ttc) + " MAD", font(true, 13, Color.WHITE)));
+        PdfPCell gv = plain(new Phrase(money(toPay) + " MAD", font(true, 13, Color.WHITE)));
         gv.setHorizontalAlignment(Element.ALIGN_RIGHT);
         gv.setPadding(12);
         gv.setPaddingRight(16);

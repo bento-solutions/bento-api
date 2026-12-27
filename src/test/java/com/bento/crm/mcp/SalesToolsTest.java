@@ -108,6 +108,30 @@ class SalesToolsTest extends IntegrationTestBase {
     }
 
     @Test
+    void aQuoteIsWithVatUnlessAskedWithout() throws Exception {
+        String agent = token(signUpAndLogin(), "[\"partners:write\", \"sales:write\", \"invoices:write\"]");
+        String customerId = JsonPath.read(text(call(agent, "crm_create_partner",
+                "{\"type\": \"CUSTOMER\", \"name\": \"Riad Atlas\"}")), "$.id");
+
+        String usual = text(call(agent, "quotes_create",
+                "{\"partnerId\": \"%s\", \"title\": \"Avec\", \"amount\": 1000}".formatted(customerId)));
+        assertThat((Boolean) JsonPath.read(usual, "$.withVat")).isTrue();
+
+        String without = text(call(agent, "quotes_create", """
+                {"partnerId": "%s", "title": "Sans", "withVat": false,
+                 "lines": [{"description": "Conseil", "quantity": 2, "unitPrice": 500, "vatRatePercent": 10}]}
+                """.formatted(customerId)));
+        String id = JsonPath.read(without, "$.id");
+        assertThat((Boolean) JsonPath.read(without, "$.withVat")).isFalse();
+        assertThat(new BigDecimal(JsonPath.read(without, "$.amountHt").toString())).isEqualByComparingTo("1000");
+        assertThat(jdbc.queryForObject("SELECT with_vat FROM proposal WHERE id = ?", Boolean.class, UUID.fromString(id)))
+                .isFalse();
+        List<Boolean> listed = JsonPath.read("{\"q\":" + asArray(text(call(agent, "quotes_list", "{}"))) + "}",
+                "$.q[?(@.id == '" + id + "')].withVat");
+        assertThat(listed).containsExactly(false);
+    }
+
+    @Test
     void deliveryNotesAndRecurringInvoices() throws Exception {
         String agent = token(signUpAndLogin(), "[\"partners:write\", \"invoices:write\"]");
         String customerId = JsonPath.read(text(call(agent, "crm_create_partner",
@@ -146,6 +170,11 @@ class SalesToolsTest extends IntegrationTestBase {
         assertThat(issue.path("content").path(0).path("text").asText()).contains("invoices:write");
         JsonNode list = result(call(readOnly, "quotes_list", "{}"));
         assertThat(list.path("isError").asBoolean(false)).as(list.toString()).isFalse();
+    }
+
+    /** A list result comes as one JSON array, or as the bare object when it has a single row. */
+    private static String asArray(String json) {
+        return json.startsWith("[") ? json : "[" + json + "]";
     }
 
     // --- helpers -------------------------------------------------------------------------------

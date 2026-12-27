@@ -69,11 +69,11 @@ public class BentoSalesTools {
     // --- Records -------------------------------------------------------------------------------
 
     public record QuoteSummary(UUID id, String title, UUID partnerId, BigDecimal amountHt, String status,
-                               LocalDate expectedClosingDate, Instant confirmedAt, String signedFileId) {
+                               LocalDate expectedClosingDate, Instant confirmedAt, String signedFileId, boolean withVat) {
         static QuoteSummary of(Proposal p) {
             return new QuoteSummary(p.getId(), p.getTitle(), p.getPartnerId(), p.getOpportunityValue(),
                     p.getStatus() == null ? null : p.getStatus().name(), p.getExpectedClosingDate(), p.getConfirmedAt(),
-                    p.getConfirmationAttachmentFileId());
+                    p.getConfirmationAttachmentFileId(), p.isWithVat());
         }
     }
 
@@ -131,7 +131,8 @@ public class BentoSalesTools {
 
     @McpTool(name = "quotes_list",
             description = "List quotes (devis), newest first: title, customer, amount before VAT, status (DRAFT, SENT, "
-                    + "CONFIRMED = signed, REJECTED, EXPIRED) and the signed copy's file id.",
+                    + "CONFIRMED = signed, REJECTED, EXPIRED), the signed copy's file id and withVat (false: the quote "
+                    + "is without VAT, its amount before VAT is the total to pay).",
             annotations = @McpTool.McpAnnotations(readOnlyHint = true, openWorldHint = false))
     public List<QuoteSummary> listQuotes(
             McpTransportContext context,
@@ -157,7 +158,9 @@ public class BentoSalesTools {
     @McpTool(name = "quotes_create",
             description = "Create a quote (devis) for a customer: a title and its lines (description, quantity, unit "
                     + "price before VAT, VAT rate), or just an amount before VAT when there are no lines to keep. An "
-                    + "introduction is printed under the title. With signedFileId (the id of the signed copy the person "
+                    + "introduction is printed under the title. With withVat=false the quote is sent without VAT: no VAT "
+                    + "is added to any line, whatever its rate, and the total to pay is the amount before VAT; the "
+                    + "default is with VAT. With signedFileId (the id of the signed copy the person "
                     + "already attached in Bento) it is recorded as signed (CONFIRMED); otherwise it is a DRAFT. Find "
                     + "the customer with crm_search_partners first.",
             annotations = @McpTool.McpAnnotations(readOnlyHint = false, destructiveHint = false, openWorldHint = false))
@@ -170,7 +173,9 @@ public class BentoSalesTools {
             @McpToolParam(required = false, description = "Id of the signed copy already stored in Bento; marks the quote signed")
             String signedFileId,
             @McpToolParam(required = false, description = "Lines: description, quantity, unitPrice (before VAT), vatRatePercent") List<LineInput> lines,
-            @McpToolParam(required = false, description = "Introduction printed under the title") String introduction) {
+            @McpToolParam(required = false, description = "Introduction printed under the title") String introduction,
+            @McpToolParam(required = false, description = "false to send the quote without VAT (sans TVA); default true, with VAT")
+            Boolean withVat) {
         ApiTokenPrincipal caller = McpCaller.require(context, "sales:write");
         UUID partner = uuid(partnerId, "partnerId");
         String t = required(title, "title");
@@ -222,6 +227,7 @@ public class BentoSalesTools {
             r.setExpectedClosingDate(d);
             if (!quoteLines.isEmpty()) r.setLines(quoteLines);
             r.setIntroduction(blankToNull(introduction));
+            r.setWithVat(!Boolean.FALSE.equals(withVat));
             if (file != null) {
                 r.setStatus(Proposal.ProposalStatus.CONFIRMED);
                 r.setConfirmationMethod("SIGNED_COPY");

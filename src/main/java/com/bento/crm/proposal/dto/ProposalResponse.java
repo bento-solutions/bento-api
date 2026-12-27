@@ -37,6 +37,7 @@ public class ProposalResponse {
     private Instant sentAt;
     private String proposalNumber;
     private String introduction;
+    private boolean withVat;
     private List<Map<String, Object>> lines;
     private UUID createdBy;
     private UUID updatedBy;
@@ -65,6 +66,7 @@ public class ProposalResponse {
                 .sentAt(proposal.getSentAt())
                 .proposalNumber(proposal.getProposalNumber())
                 .introduction(proposal.getIntroduction())
+                .withVat(proposal.isWithVat())
                 .lines(proposal.getLines())
                 .createdBy(proposal.getCreatedBy())
                 .updatedBy(proposal.getUpdatedBy())
