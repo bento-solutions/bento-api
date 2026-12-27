@@ -38,7 +38,8 @@ import java.util.zip.ZipOutputStream;
 /**
  * The bulletin de paie in French (OpenPDF, already used for invoices): the employer (name, address, CNSS number),
  * the employee (name, CIN, CNSS number, job, hire date, family situation), the period, every gain, every deduction
- * with its base and rate, the net pay and the payment date, and the employer contributions for information.
+ * with its base and rate, the net pay and the payment date. The employer contributions and the employer cost are not on
+ * the employee's document: they stay in the payroll breakdown.
  */
 @Service
 @RequiredArgsConstructor
@@ -124,6 +125,7 @@ public class PayslipPdfService {
         left.addElement(new Paragraph("Période : " + capitalize(periodLabel) + " (du " + date(month.atDay(1)) + " au "
                 + date(month.atEndOfMonth()) + ")", BODY));
         left.addElement(new Paragraph("Date de paiement : " + date(run.paymentDate()), BODY));
+        if (run.validatedAt() == null) left.addElement(new Paragraph("BROUILLON, non validé", BOLD));
         head.addCell(left);
         PdfPCell right = cell(null, Rectangle.BOX);
         right.setBorderColor(RULE);
@@ -162,12 +164,12 @@ public class PayslipPdfService {
         doc.add(who);
         doc.add(spacer());
 
-        // The three groups of the HR plan: the gross, the contributions and tax (both shares), then what is added to or
-        // deducted from the net. Each line: base, rate (or number), gain, employee deduction, employer rate and share.
-        PdfPTable t = new PdfPTable(new float[]{3.1f, 1.15f, 0.8f, 1.05f, 1.05f, 0.75f, 1.05f});
+        // The three groups of the HR plan: the gross, the employee's contributions and tax, then what is added to or
+        // deducted from the net. Each line: base, rate (or number), gain, deduction.
+        PdfPTable t = new PdfPTable(new float[]{3.6f, 1.25f, 1.05f, 1.15f, 1.15f});
         t.setWidthPercentage(100);
         t.setHeaderRows(1);
-        for (String h : List.of("Rubrique", "Base", "Taux / Nb", "À payer", "À retenir", "Taux pat.", "Part patronale")) {
+        for (String h : List.of("Rubrique", "Base", "Taux / Nb", "À payer", "À retenir")) {
             PdfPCell c = cell(new Phrase(h, BOLD), Rectangle.BOTTOM);
             c.setBackgroundColor(BAND);
             if (!h.equals("Rubrique")) c.setHorizontalAlignment(Element.ALIGN_RIGHT);
@@ -178,62 +180,46 @@ public class PayslipPdfService {
 
         section(t, "1. Éléments du salaire brut");
         for (PayrollDtos.PayslipLine l : s.lines()) {
-            if (PayrollEngine.G_GROSS.equals(group(l)) && !PayrollEngine.INFO.equals(l.section())) row(t, l, l.amount(), null, null, null);
+            if (PayrollEngine.G_GROSS.equals(group(l)) && !PayrollEngine.INFO.equals(l.section())) row(t, l, l.amount(), null);
         }
-        total(t, "Salaire brut imposable", s.gross(), null);
+        total(t, "Salaire brut imposable", s.gross());
 
         section(t, "2. Cotisations et impôt sur le revenu");
-        BigDecimal employerShare = BigDecimal.ZERO;
         for (Map.Entry<String, PayrollAccountService.Contribution> c : PayrollAccountService.CONTRIBUTIONS.entrySet()) {
-            if (c.getKey().equals("IR")) continue;
-            PayrollDtos.PayslipLine mine = c.getValue().employeeCode() == null ? null : byCode.get(c.getValue().employeeCode());
-            BigDecimal erAmount = BigDecimal.ZERO;
-            BigDecimal erRate = null;
-            BigDecimal base = mine == null ? null : mine.base();
-            for (String code : c.getValue().employerCodes()) {
-                PayrollDtos.PayslipLine l = byCode.get(code);
-                if (l == null) continue;
-                erAmount = erAmount.add(l.amount());
-                erRate = erRate == null ? l.rate() : erRate.add(l.rate() == null ? BigDecimal.ZERO : l.rate());
-                if (base == null) base = l.base();
-            }
-            if ((mine == null || mine.amount().signum() == 0) && erAmount.signum() == 0) continue;
-            employerShare = employerShare.add(erAmount);
+            if (c.getKey().equals("IR") || c.getValue().employeeCode() == null) continue;
+            PayrollDtos.PayslipLine mine = byCode.get(c.getValue().employeeCode());
+            if (mine == null || mine.amount().signum() == 0) continue;
             t.addCell(cell(new Phrase(c.getValue().label(), BODY), Rectangle.BOTTOM));
-            t.addCell(right(base == null ? "" : amount(base), BODY));
-            t.addCell(right(mine == null ? "" : rate(mine.rate()), BODY));
+            t.addCell(right(mine.base() == null ? "" : amount(mine.base()), BODY));
+            t.addCell(right(rate(mine.rate()), BODY));
             t.addCell(right("", BODY));
-            t.addCell(right(mine == null ? "" : amount(mine.amount()), BODY));
-            t.addCell(right(rate(erRate), BODY));
-            t.addCell(right(erAmount.signum() == 0 ? "" : amount(erAmount), BODY));
+            t.addCell(right(amount(mine.amount()), BODY));
         }
         BigDecimal mineTotal = s.cnssEmployee().add(s.amoEmployee()).add(s.cimrEmployee() == null ? BigDecimal.ZERO : s.cimrEmployee());
         PdfPCell tl = cell(new Phrase("Total des cotisations", BOLD), Rectangle.BOTTOM);
         tl.setColspan(4);
         t.addCell(tl);
         t.addCell(right(amount(mineTotal), BOLD));
-        t.addCell(right("", BOLD));
-        t.addCell(right(amount(employerShare), BOLD));
         for (String code : List.of("PRO_EXPENSES", "IR_HOME_LOAN", "IR_PENSION", "NET_TAXABLE", "IR_BEFORE_FAMILY", "FAMILY_DEDUCTION")) {
             PayrollDtos.PayslipLine l = byCode.get(code);
             if (l == null) continue;
-            if (code.equals("NET_TAXABLE")) total(t, l.label(), l.amount(), null);
-            else row(t, l, null, null, null, null, true);
+            if (code.equals("NET_TAXABLE")) total(t, l.label(), l.amount());
+            else row(t, l, null, null, true);
         }
         PayrollDtos.PayslipLine ir = byCode.get("IR");
-        if (ir != null) row(t, ir, null, ir.amount(), null, null);
+        if (ir != null) row(t, ir, null, ir.amount());
 
         List<PayrollDtos.PayslipLine> added = s.lines().stream()
                 .filter(l -> PayrollEngine.G_ADD_TO_NET.equals(group(l)) && !PayrollEngine.INFO.equals(l.section())).toList();
         if (!added.isEmpty()) {
             section(t, "3. Éléments ajoutés au net (non imposables dans la limite de leur plafond)");
-            for (PayrollDtos.PayslipLine l : added) row(t, l, l.amount(), null, null, null);
+            for (PayrollDtos.PayslipLine l : added) row(t, l, l.amount(), null);
         }
         List<PayrollDtos.PayslipLine> deducted = s.lines().stream()
                 .filter(l -> PayrollEngine.G_DEDUCT_FROM_NET.equals(group(l)) && !PayrollEngine.INFO.equals(l.section())).toList();
         if (!deducted.isEmpty()) {
             section(t, (added.isEmpty() ? "3" : "4") + ". Retenues sur le net");
-            for (PayrollDtos.PayslipLine l : deducted) row(t, l, null, l.amount(), null, null);
+            for (PayrollDtos.PayslipLine l : deducted) row(t, l, null, l.amount());
         }
         doc.add(t);
         doc.add(spacer());
@@ -250,35 +236,21 @@ public class PayslipPdfService {
         nv.setHorizontalAlignment(Element.ALIGN_RIGHT);
         net.addCell(nv);
         doc.add(net);
-        doc.add(spacer());
-
-        PdfPTable cost = new PdfPTable(new float[]{1, 1, 1});
-        cost.setWidthPercentage(100);
-        info(cost, "Total versé au salarié (brut + éléments ajoutés au net)", amount(s.gross().add(s.nonTaxable())) + " MAD");
-        info(cost, "Total charges patronales", amount(s.employerTotal()) + " MAD");
-        info(cost, "Coût total employeur", amount(s.gross().add(s.nonTaxable()).add(s.employerTotal())) + " MAD");
-        doc.add(cost);
 
         if (!s.warnings().isEmpty()) {
             doc.add(spacer());
             doc.add(new Paragraph("À vérifier : " + String.join(" ; ", s.warnings().stream().map(w -> WARNINGS.getOrDefault(w, w)).toList()),
                     SMALL));
         }
-        doc.add(spacer());
-        doc.add(new Paragraph("Les frais professionnels, les déductions, le net imposable et l'IR brut sont indiqués pour le calcul de "
-                + "l'impôt et ne s'ajoutent pas au net. Bulletin établi par Bento" + (run.validatedAt() == null ? " (BROUILLON, non validé)" : "")
-                + ". Dans votre intérêt, conservez ce bulletin sans limitation de durée.", SMALL));
         doc.close();
         return out.toByteArray();
     }
 
-    private static void row(PdfPTable t, PayrollDtos.PayslipLine l, BigDecimal gain, BigDecimal deduction, BigDecimal erRate,
-                            BigDecimal erAmount) {
-        row(t, l, gain, deduction, erRate, erAmount, false);
+    private static void row(PdfPTable t, PayrollDtos.PayslipLine l, BigDecimal gain, BigDecimal deduction) {
+        row(t, l, gain, deduction, false);
     }
 
-    private static void row(PdfPTable t, PayrollDtos.PayslipLine l, BigDecimal gain, BigDecimal deduction, BigDecimal erRate,
-                            BigDecimal erAmount, boolean info) {
+    private static void row(PdfPTable t, PayrollDtos.PayslipLine l, BigDecimal gain, BigDecimal deduction, boolean info) {
         Font f = info ? SMALL : BODY;
         t.addCell(cell(new Phrase(l.label() + (info ? " (pour mémoire : " + amount(l.amount()) + ")" : ""), f), Rectangle.BOTTOM));
         t.addCell(right(l.base() == null ? "" : amount(l.base()), f));
@@ -287,20 +259,18 @@ public class PayslipPdfService {
                 : l.rate() != null ? rate(l.rate()) : l.quantity() != null ? plain(l.quantity()) : "", f));
         t.addCell(right(gain == null ? "" : amount(gain), f));
         t.addCell(right(deduction == null ? "" : amount(deduction), f));
-        t.addCell(right(rate(erRate), f));
-        t.addCell(right(erAmount == null ? "" : amount(erAmount), f));
     }
 
     /** A group's title across the table. */
     private static void section(PdfPTable t, String title) {
         PdfPCell c = cell(new Phrase(title, BOLD), Rectangle.BOTTOM);
-        c.setColspan(7);
+        c.setColspan(5);
         c.setPaddingTop(7);
         t.addCell(c);
     }
 
     /** A subtotal (brut, net imposable): its amount sits in the "À payer" column, never under "À retenir". */
-    private static void total(PdfPTable t, String label, BigDecimal amount, BigDecimal employer) {
+    private static void total(PdfPTable t, String label, BigDecimal amount) {
         PdfPCell c = cell(new Phrase(label, BOLD), Rectangle.BOTTOM);
         c.setColspan(3);
         c.setBackgroundColor(BAND);
@@ -310,11 +280,7 @@ public class PayslipPdfService {
         t.addCell(v);
         PdfPCell empty = right("", BOLD);
         empty.setBackgroundColor(BAND);
-        empty.setColspan(2);
         t.addCell(empty);
-        PdfPCell er = right(employer == null ? "" : amount(employer), BOLD);
-        er.setBackgroundColor(BAND);
-        t.addCell(er);
     }
 
     /** The line's group; months calculated before V63 have none stored, so it is derived as the engine does. */
