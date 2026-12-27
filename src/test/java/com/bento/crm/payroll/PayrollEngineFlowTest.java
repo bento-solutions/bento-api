@@ -241,7 +241,8 @@ class PayrollEngineFlowTest extends IntegrationTestBase {
         assertThat(new String(pdf, 0, 5)).isEqualTo("%PDF-");
         String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(new com.lowagie.text.pdf.PdfReader(pdf)).getTextFromPage(1);
         assertThat(text).contains("BULLETIN DE PAIE", "Karim Alaoui", "BK100", "N° d'affiliation CNSS", "N° d'immatriculation CNSS",
-                "CNSS – prestations sociales", "AMO", "Impôt sur le revenu", "Total charges patronales", "NET À PAYER", "7 756,42", "Date de paiement : 31/12/2026");
+                "CNSS – prestations sociales", "AMO", "Impôt sur le revenu", "NET À PAYER", "7 756,42", "Date de paiement : 31/12/2026")
+                .doesNotContain("Total charges patronales");
         List<String> names = new ArrayList<>();
         try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes("/payroll-calcs/" + id + "/payslips.zip", token)))) {
             for (ZipEntry z; (z = zip.getNextEntry()) != null; ) names.add(z.getName());
