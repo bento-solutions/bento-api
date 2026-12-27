@@ -94,7 +94,7 @@ public class PayslipPdfService {
         return new File("bulletins-de-paie-" + run.period() + ".zip", out.toByteArray());
     }
 
-    private Employer employer(UUID orgId) {
+    Employer employer(UUID orgId) {
         List<Employer> t = jdbc.query("""
                 SELECT COALESCE(NULLIF(t.legal_name, ''), o.name) AS name, t.address, t.cnss
                 FROM organization o LEFT JOIN invoice_template t ON t.organization_id = o.id AND t.deleted_at IS NULL

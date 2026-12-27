@@ -9,8 +9,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,18 +38,26 @@ public class QualificationService {
     public List<QualificationDtos.Qualification> list(UUID employeeId) {
         UUID orgId = org();
         requireEmployee(orgId, employeeId);
-        return jdbc.query("""
+        return byEmployee(orgId, employeeId).getOrDefault(employeeId, List.of());
+    }
+
+    /** The qualifications of the organization's employees (or of one), by employee, in the same order. */
+    Map<UUID, List<QualificationDtos.Qualification>> byEmployee(UUID orgId, UUID employeeId) {
+        Map<UUID, List<QualificationDtos.Qualification>> out = new HashMap<>();
+        jdbc.query("""
                 SELECT q.*, d.title AS document_title FROM hr_qualification q
                 LEFT JOIN hr_document d ON d.id = q.document_id AND d.deleted_at IS NULL
-                WHERE q.organization_id = ? AND q.employee_id = ? AND q.deleted_at IS NULL
+                WHERE q.organization_id = ? AND q.employee_id = coalesce(?::uuid, q.employee_id) AND q.deleted_at IS NULL
                 ORDER BY q.obtained_year DESC NULLS LAST, q.obtained_on DESC NULLS LAST, q.created_at
-                """, (rs, i) -> {
+                """, rs -> {
             Number year = (Number) rs.getObject("obtained_year");
-            return new QualificationDtos.Qualification(rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("school"),
+            out.computeIfAbsent(rs.getObject("employee_id", UUID.class), k -> new ArrayList<>()).add(new QualificationDtos.Qualification(
+                    rs.getObject("id", UUID.class), rs.getString("title"), rs.getString("school"),
                     rs.getString("level"), rs.getString("specialty"), rs.getObject("obtained_on", LocalDate.class),
                     year == null ? null : year.intValue(), rs.getString("mention"), rs.getString("comment"), rs.getString("category"),
-                    rs.getObject("document_id", UUID.class), rs.getString("document_title"));
+                    rs.getObject("document_id", UUID.class), rs.getString("document_title")));
         }, orgId, employeeId);
+        return out;
     }
 
     @Transactional

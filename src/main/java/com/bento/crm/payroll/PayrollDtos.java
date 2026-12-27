@@ -18,6 +18,9 @@ public final class PayrollDtos {
 
     public static final Set<String> CONTRACT_TYPES = Set.of("CDI", "CDD", "ANAPEC", "INTERN", "OTHER");
 
+    /** employeeIds: the employees on screen, in their order (null: all); lang: en, fr or ar, the language of the headers. */
+    public record EmployeeExport(@Size(max = 10000) List<UUID> employeeIds, String lang) {}
+
     public record EmployeeRequest(@Size(max = 80) String firstName, @Size(max = 80) String lastName,
                                   @Size(max = 20) String cin, @Size(max = 20) String cnssNumber,
                                   @Size(max = 120) String jobTitle, @Size(max = 80) String department,

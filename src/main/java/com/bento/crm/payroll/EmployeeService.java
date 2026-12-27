@@ -42,9 +42,14 @@ public class EmployeeService {
 
     /** Every employee, for lists and pickers (REST and MCP). Bank details, address and insurance number: only on {@link #get}. */
     public List<PayrollDtos.Employee> list() {
+        return list(false);
+    }
+
+    /** privateDetails: with the bank details, address and insurance number (the Excel export, for whoever can open the records). */
+    List<PayrollDtos.Employee> list(boolean privateDetails) {
         Map<UUID, List<PayrollDtos.AllowanceDto>> allowances = allowances(org(), null);
         Map<UUID, HrDtos.Profile> profiles = new HashMap<>(hr.profiles(org(), null));
-        profiles.replaceAll((id, p) -> p.withoutPrivateDetails());
+        if (!privateDetails) profiles.replaceAll((id, p) -> p.withoutPrivateDetails());
         Map<UUID, FamilyRules.Situation> family = families.current(org(), null);
         return jdbc.query(SELECT + " WHERE e.organization_id = ? AND e.deleted_at IS NULL ORDER BY e.last_name, e.first_name",
                 (rs, i) -> map(rs, LocalDate.now(), allowances, profiles, family), org());

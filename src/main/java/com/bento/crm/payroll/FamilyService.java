@@ -69,10 +69,29 @@ public class FamilyService {
         Map<String, Object> typed = employee(orgId, employeeId);
         List<FamilyDtos.Record> family = records(orgId, employeeId).getOrDefault(employeeId, List.of());
         LocalDate today = HrLeaveService.today();
+        return family(employeeId, typed, family, today, childMaxAge(orgId, YearMonth.from(today)), figures(orgId, family, today));
+    }
+
+    /** The same for every employee of the organization who has relatives recorded (the Excel export). */
+    Map<UUID, FamilyDtos.Family> families(UUID orgId) {
+        Map<UUID, List<FamilyDtos.Record>> records = records(orgId, null);
+        if (records.isEmpty()) return Map.of();
+        LocalDate today = HrLeaveService.today();
+        Integer limit = childMaxAge(orgId, YearMonth.from(today));
+        Map<YearMonth, FamilyRules.Figures> figures = figures(orgId, records.values().stream().flatMap(List::stream).toList(), today);
+        Map<UUID, FamilyDtos.Family> out = new HashMap<>();
+        for (Map<String, Object> typed : jdbc.queryForList(
+                "SELECT id, dependents, marital_status FROM employee WHERE organization_id = ? AND deleted_at IS NULL", orgId)) {
+            UUID id = (UUID) typed.get("id");
+            if (records.containsKey(id)) out.put(id, family(id, typed, records.get(id), today, limit, figures));
+        }
+        return out;
+    }
+
+    private static FamilyDtos.Family family(UUID employeeId, Map<String, Object> typed, List<FamilyDtos.Record> family, LocalDate today,
+                                            Integer limit, Map<YearMonth, FamilyRules.Figures> figures) {
         YearMonth month = YearMonth.from(today);
-        Integer limit = childMaxAge(orgId, month);
         FamilyRules.Situation s = FamilyRules.situation(family, month, today, limit);
-        Map<YearMonth, FamilyRules.Figures> figures = figures(orgId, family, today);
         List<FamilyDtos.Relative> relatives = new ArrayList<>();
         for (FamilyDtos.Record r : family) {
             FamilyDtos.Record parent = FamilyRules.find(family, r.otherParentId());

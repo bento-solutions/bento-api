@@ -29,6 +29,7 @@ public class PayrollEngineController {
     private final PayrollCalcService calcs;
     private final PayrollParameterService parameters;
     private final PayslipPdfService pdfs;
+    private final PayrollExcelService excel;
     private final PayrollElementService elements;
     private final PayrollAccountService accounts;
     private final PayrollSimulationService simulations;
@@ -278,6 +279,13 @@ public class PayrollEngineController {
         PayslipPdfService.File f = pdfs.payslip(id, payslipId);
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + f.name() + "\"")
                 .contentType(MediaType.APPLICATION_PDF).body(f.content());
+    }
+
+    /** The month in Excel: a row per employee, the payslip lines and the breakdown; lang: en, fr or ar for the headers. */
+    @GetMapping("/payroll-calcs/{id}/export.xlsx")
+    @PreAuthorize(READ)
+    public ResponseEntity<byte[]> xlsx(@PathVariable UUID id, @RequestParam(required = false) String lang) {
+        return PayrollExcelService.response(excel.month(id, lang));
     }
 
     @GetMapping(value = "/payroll-calcs/{id}/payslips.zip", produces = "application/zip")

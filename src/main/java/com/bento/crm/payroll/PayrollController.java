@@ -4,7 +4,9 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -25,6 +27,7 @@ public class PayrollController {
     private final EmployeeService employees;
     private final PayrollRunService runs;
     private final PayrollCalculator calculator;
+    private final PayrollExcelService excel;
 
     @GetMapping("/employees")
     @PreAuthorize(EMPLOYEE_READ)
@@ -36,6 +39,17 @@ public class PayrollController {
     @PreAuthorize(EMPLOYEE_READ)
     public PayrollDtos.Employee employee(@PathVariable UUID id) {
         return employees.get(id);
+    }
+
+    /**
+     * The employees in Excel with their family and qualifications, in the order given (a POST: the choice made on screen,
+     * by id). The amounts of the payroll elements need the payroll rights, as on screen.
+     */
+    @PostMapping("/employees/export.xlsx")
+    @PreAuthorize(EMPLOYEE_READ)
+    public ResponseEntity<byte[]> exportEmployees(@Valid @RequestBody PayrollDtos.EmployeeExport r, Authentication auth) {
+        boolean payroll = auth.getAuthorities().stream().anyMatch(a -> "PAYROLL_READ".equals(a.getAuthority()));
+        return PayrollExcelService.response(excel.employees(r.employeeIds(), r.lang(), payroll));
     }
 
     @PostMapping("/employees")
