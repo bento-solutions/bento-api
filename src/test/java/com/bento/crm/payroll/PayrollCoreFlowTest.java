@@ -290,14 +290,17 @@ class PayrollCoreFlowTest extends IntegrationTestBase {
                 """, 201).get("id").asText();
         json(delete("/payroll-elements/" + unused), token, null, 204);
 
-        // The full payslip: the groups, both shares, the CIMR number.
+        // The full payslip: the groups and the CIMR number, one page, nothing about the employer's share or cost.
         // Validation recalculates the month, so its payslips are read again (same figures, new rows).
         var res = mockMvc.perform(get("/payroll-calcs/" + id + "/payslips/" + slipOf(run, "Karim Alaoui").get("id").asText() + "/pdf")
                 .header("Authorization", "Bearer " + token)).andReturn().getResponse();
         byte[] pdf = res.getContentAsByteArray();
         String text = new com.lowagie.text.pdf.parser.PdfTextExtractor(new com.lowagie.text.pdf.PdfReader(pdf)).getTextFromPage(1);
         assertThat(text).contains("1. Éléments du salaire brut", "2. Cotisations et impôt sur le revenu",
-                "3. Éléments ajoutés au net", "Total charges patronales", "C-77", "CIMR", "Coût total employeur");
+                "3. Éléments ajoutés au net", "C-77", "CIMR", "Total des cotisations", "NET À PAYER");
+        assertThat(text).doesNotContain("patronale", "Taux pat", "Coût total", "Total versé", "Allocations familiales",
+                "formation professionnelle", "sans limitation");
+        assertThat(new com.lowagie.text.pdf.PdfReader(pdf).getNumberOfPages()).isEqualTo(1);
 
         // The accounts can be changed in the settings, only to accounts of the chart.
         json(put("/payroll-settings/accounts"), token, "[{\"elementCode\": \"TRANSPORT\", \"debitAccount\": \"999999\"}]", 404);
