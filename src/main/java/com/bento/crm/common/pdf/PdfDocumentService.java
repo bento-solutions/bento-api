@@ -21,7 +21,6 @@ import java.text.NumberFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
 
 @Service
 @Slf4j
@@ -52,240 +51,17 @@ public class PdfDocumentService {
 
     /**
      * With the invoice's VAT breakdown per code (phase 3): one VAT row per rate, the exemption
-     * mentions under the totals, and the advances a final invoice deducts.
+     * mentions under them, and the advances a final invoice deducts. Same layout as the devis: see
+     * {@link InvoicePdfRenderer}.
      */
     public byte[] generateInvoicePdf(Invoice invoice, Partner partner, CustomerCard card, Organization org,
                                      InvoiceBranding branding, List<com.bento.crm.invoice.dto.InvoiceResponse.VatBreakdownRow> vatRows) {
-        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            String issuer = branding != null && branding.legalName() != null ? branding.legalName()
-                    : (org != null && org.getName() != null ? org.getName() : "Bento CRM");
-            List<String> footerLines = footerLines(issuer, branding);
-            // Leave room at the bottom of every page for the legal footer.
-            Document document = new Document(PageSize.A4, 36, 36, 36, 36 + 11 * footerLines.size() + 14);
-            PdfWriter writer = PdfWriter.getInstance(document, out);
-            writer.setPageEvent(new LegalFooter(footerLines));
-            document.open();
-
-            Color accent = branding != null && branding.accent() != null ? branding.accent() : PRIMARY_COLOR;
-            Font titleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 18, accent);
-            Font sectionFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 10, accent);
-            Color headerBg = tint(accent);
-            String issuerName = branding != null && branding.legalName() != null ? branding.legalName()
-                    : (org != null && org.getName() != null ? org.getName() : "Bento CRM");
-
-            // Header: logo and issuer on the left, document meta on the right
-            PdfPTable headerTable = new PdfPTable(2);
-            headerTable.setWidthPercentage(100);
-            headerTable.setWidths(new float[]{60, 40});
-
-            PdfPCell leftCell = new PdfPCell();
-            leftCell.setBorder(Rectangle.NO_BORDER);
-            Image logo = logo(branding);
-            if (logo != null) {
-                leftCell.addElement(logo);
-            }
-            leftCell.addElement(new Paragraph(issuerName, logo != null ? FONT_SUBTITLE : titleFont));
-            if (branding != null) {
-                addLine(leftCell, branding.address(), FONT_BODY);
-                addLine(leftCell, join(" · ", prefixed("Tél : ", branding.phone()), branding.email()), FONT_BODY);
-                addLine(leftCell, branding.website(), FONT_BODY);
-            } else if (org != null && org.getIndustry() != null) {
-                leftCell.addElement(new Paragraph(org.getIndustry(), FONT_MUTED));
-            }
-            headerTable.addCell(leftCell);
-
-            PdfPCell rightCell = new PdfPCell();
-            rightCell.setBorder(Rectangle.NO_BORDER);
-            rightCell.setHorizontalAlignment(Element.ALIGN_RIGHT);
-
-            boolean vendorDoc = invoice.getType() == Invoice.InvoiceType.VENDOR;
-            String title = invoice.getKind() == Invoice.Kind.ADVANCE ? (vendorDoc ? "FACTURE D'ACOMPTE FOURNISSEUR" : "FACTURE D'ACOMPTE")
-                    : invoice.getKind() == Invoice.Kind.CREDIT_NOTE ? (vendorDoc ? "AVOIR FOURNISSEUR" : "AVOIR")
-                    : vendorDoc ? "FACTURE FOURNISSEUR" : "FACTURE";
-            Paragraph docType = new Paragraph(title, titleFont);
-            docType.setAlignment(Element.ALIGN_RIGHT);
-            rightCell.addElement(docType);
-
-            String invNum = invoice.getInvoiceNumber() != null ? invoice.getInvoiceNumber() : invoice.getId().toString().substring(0, 8);
-            addRight(rightCell, "N° " + invNum, FONT_SUBTITLE);
-            addRight(rightCell, "Date : " + (invoice.getInvoiceDate() != null ? formatDate(invoice.getInvoiceDate()) : (invoice.getCreatedAt() != null ? formatDate(invoice.getCreatedAt().atZone(java.time.ZoneId.of("Africa/Casablanca")).toLocalDate()) : "-")), FONT_BODY);
-            addRight(rightCell, "Échéance : " + formatDate(invoice.getDueDate()), FONT_BODY_BOLD);
-            headerTable.addCell(rightCell);
-            document.add(headerTable);
-
-            document.add(new Paragraph(" "));
-
-            // Client box
-            PdfPTable clientTable = new PdfPTable(1);
-            clientTable.setWidthPercentage(100);
-            PdfPCell clientCell = new PdfPCell();
-            clientCell.setBackgroundColor(headerBg);
-            clientCell.setBorderColor(BORDER_COLOR);
-            clientCell.setPadding(10);
-
-            clientCell.addElement(new Paragraph(invoice.getType() == Invoice.InvoiceType.VENDOR ? "FOURNISSEUR :" : "FACTURÉ À :", sectionFont));
-            ClientIdentity who = ClientIdentity.of(partner, card, invoice);
-            clientCell.addElement(new Paragraph(who.name(), FONT_SUBTITLE));
-            addLine(clientCell, prefixed("À l'attention de ", who.attention()), FONT_BODY);
-            for (String l : who.address()) addLine(clientCell, l, FONT_BODY);
-            addLine(clientCell, prefixed("ICE : ", who.ice()), FONT_BODY);
-            addLine(clientCell, prefixed("RC : ", who.rc()), FONT_BODY);
-            if (partner != null) {
-                addLine(clientCell, prefixed("Email : ", partner.getEmail()), FONT_BODY);
-                addLine(clientCell, prefixed("Tél : ", partner.getPhone()), FONT_BODY);
-            }
-            addLine(clientCell, prefixed("Adresse de livraison : ", who.deliveryAddress()), FONT_BODY);
-            clientTable.addCell(clientCell);
-            document.add(clientTable);
-
-            document.add(new Paragraph(" "));
-
-            // Line items, collecting the base per VAT rate for the breakdown
-            PdfPTable itemsTable = new PdfPTable(5);
-            itemsTable.setWidthPercentage(100);
-            itemsTable.setWidths(new float[]{40, 15, 15, 15, 15});
-
-            addTableHeader(itemsTable, "Désignation", Element.ALIGN_LEFT, headerBg);
-            addTableHeader(itemsTable, "Qté", Element.ALIGN_CENTER, headerBg);
-            addTableHeader(itemsTable, "Prix Unit. HT (MAD)", Element.ALIGN_RIGHT, headerBg);
-            addTableHeader(itemsTable, "TVA", Element.ALIGN_CENTER, headerBg);
-            addTableHeader(itemsTable, "Total HT (MAD)", Element.ALIGN_RIGHT, headerBg);
-
-            Map<BigDecimal, BigDecimal> baseByRate = new TreeMap<>();
-            List<Map<String, Object>> lines = invoice.getLines();
-            if (lines != null && !lines.isEmpty()) {
-                for (Map<String, Object> line : lines) {
-                    String item = String.valueOf(line.getOrDefault("item", line.getOrDefault("description", "Article")));
-                    BigDecimal qty = toBigDecimal(line.get("qty"), BigDecimal.ONE);
-                    BigDecimal unitPrice = toBigDecimal(line.get("unitPrice"), BigDecimal.ZERO);
-                    BigDecimal vatRate = vatRate(line);
-                    BigDecimal lineTotal = qty.multiply(unitPrice).setScale(2, RoundingMode.HALF_UP);
-                    baseByRate.merge(vatRate, lineTotal, BigDecimal::add);
-
-                    addTableCell(itemsTable, item, Element.ALIGN_LEFT, FONT_BODY);
-                    addTableCell(itemsTable, qty.stripTrailingZeros().toPlainString(), Element.ALIGN_CENTER, FONT_BODY);
-                    addTableCell(itemsTable, formatNumber(unitPrice), Element.ALIGN_RIGHT, FONT_BODY);
-                    addTableCell(itemsTable, percent(vatRate), Element.ALIGN_CENTER, FONT_BODY);
-                    addTableCell(itemsTable, formatNumber(lineTotal), Element.ALIGN_RIGHT, FONT_BODY);
-                }
-            } else {
-                BigDecimal total = invoice.getTotal() != null ? invoice.getTotal() : BigDecimal.ZERO;
-                BigDecimal subtotal = invoice.getSubtotal() != null ? invoice.getSubtotal() : total.divide(new BigDecimal("1.20"), 2, RoundingMode.HALF_UP);
-                addTableCell(itemsTable, "Prestation de services / Vente de produits", Element.ALIGN_LEFT, FONT_BODY);
-                addTableCell(itemsTable, "1", Element.ALIGN_CENTER, FONT_BODY);
-                addTableCell(itemsTable, formatNumber(subtotal), Element.ALIGN_RIGHT, FONT_BODY);
-                addTableCell(itemsTable, "20%", Element.ALIGN_CENTER, FONT_BODY);
-                addTableCell(itemsTable, formatNumber(subtotal), Element.ALIGN_RIGHT, FONT_BODY);
-            }
-            document.add(itemsTable);
-
-            document.add(new Paragraph(" "));
-
-            BigDecimal subtotal = invoice.getSubtotal() != null ? invoice.getSubtotal() : BigDecimal.ZERO;
-            BigDecimal tax = invoice.getTax() != null ? invoice.getTax() : BigDecimal.ZERO;
-            BigDecimal grandTotal = invoice.getTotal() != null ? invoice.getTotal() : subtotal.add(tax);
-
-            // VAT breakdown on the left, totals on the right
-            PdfPTable bottom = new PdfPTable(2);
-            bottom.setWidthPercentage(100);
-            bottom.setWidths(new float[]{55, 45});
-
-            PdfPCell vatCell = new PdfPCell();
-            vatCell.setBorder(Rectangle.NO_BORDER);
-            List<String> mentions = new java.util.ArrayList<>();
-            if (vatRows != null && !vatRows.isEmpty()) {
-                PdfPTable vatTable = new PdfPTable(3);
-                vatTable.setWidthPercentage(95);
-                vatTable.setHorizontalAlignment(Element.ALIGN_LEFT);
-                addTableHeader(vatTable, "Taux TVA", Element.ALIGN_LEFT, headerBg);
-                addTableHeader(vatTable, "Base HT", Element.ALIGN_RIGHT, headerBg);
-                addTableHeader(vatTable, "Montant TVA", Element.ALIGN_RIGHT, headerBg);
-                for (var r : vatRows) {
-                    addTableCell(vatTable, r.getRate().stripTrailingZeros().toPlainString() + "%", Element.ALIGN_LEFT, FONT_BODY);
-                    addTableCell(vatTable, formatNumber(r.getBase()), Element.ALIGN_RIGHT, FONT_BODY);
-                    addTableCell(vatTable, formatNumber(r.getVat()), Element.ALIGN_RIGHT, FONT_BODY);
-                    if (r.getMention() != null && !mentions.contains(r.getMention())) mentions.add(r.getMention());
-                }
-                vatCell.addElement(vatTable);
-            } else if (!baseByRate.isEmpty()) {
-                PdfPTable vatTable = new PdfPTable(3);
-                vatTable.setWidthPercentage(95);
-                vatTable.setHorizontalAlignment(Element.ALIGN_LEFT);
-                addTableHeader(vatTable, "Taux TVA", Element.ALIGN_LEFT, headerBg);
-                addTableHeader(vatTable, "Base HT", Element.ALIGN_RIGHT, headerBg);
-                addTableHeader(vatTable, "Montant TVA", Element.ALIGN_RIGHT, headerBg);
-                for (Map.Entry<BigDecimal, BigDecimal> e : baseByRate.entrySet()) {
-                    addTableCell(vatTable, percent(e.getKey()), Element.ALIGN_LEFT, FONT_BODY);
-                    addTableCell(vatTable, formatNumber(e.getValue()), Element.ALIGN_RIGHT, FONT_BODY);
-                    addTableCell(vatTable, formatNumber(e.getValue().multiply(e.getKey()).setScale(2, RoundingMode.HALF_UP)), Element.ALIGN_RIGHT, FONT_BODY);
-                }
-                vatCell.addElement(vatTable);
-            }
-            bottom.addCell(vatCell);
-
-            PdfPCell totalsCell = new PdfPCell();
-            totalsCell.setBorder(Rectangle.NO_BORDER);
-            PdfPTable totalsTable = new PdfPTable(2);
-            totalsTable.setWidthPercentage(100);
-            List<Map<String, Object>> deductions = invoice.getAdvanceDeductions();
-            if (deductions != null && !deductions.isEmpty()) {
-                BigDecimal linesHt = subtotal;
-                for (Map<String, Object> d : deductions) linesHt = linesHt.add(toBigDecimal(d.get("base"), BigDecimal.ZERO));
-                addTotalRow(totalsTable, "Total HT :", formatNumber(linesHt) + " MAD", false);
-                for (Map<String, Object> d : deductions) {
-                    String when = d.get("date") == null ? "" : " du " + formatDate(java.time.LocalDate.parse(d.get("date").toString()));
-                    addTotalRow(totalsTable, "Acompte n° " + d.get("number") + when + " HT :",
-                            "-" + formatNumber(toBigDecimal(d.get("base"), BigDecimal.ZERO)) + " MAD", false);
-                    addTotalRow(totalsTable, "Acompte n° " + d.get("number") + " TVA :",
-                            "-" + formatNumber(toBigDecimal(d.get("vat"), BigDecimal.ZERO)) + " MAD", false);
-                }
-                addTotalRow(totalsTable, "Net HT :", formatNumber(subtotal) + " MAD", false);
-                addTotalRow(totalsTable, "Total TVA :", formatNumber(tax) + " MAD", false);
-                addTotalRow(totalsTable, "Net à payer TTC :", formatNumber(grandTotal) + " MAD", true);
-            } else {
-                addTotalRow(totalsTable, "Total HT :", formatNumber(subtotal) + " MAD", false);
-                addTotalRow(totalsTable, "Total TVA :", formatNumber(tax) + " MAD", false);
-                addTotalRow(totalsTable, "Total TTC :", formatNumber(grandTotal) + " MAD", true);
-            }
-            totalsCell.addElement(totalsTable);
-            bottom.addCell(totalsCell);
-            document.add(bottom);
-            for (String mention : mentions) {
-                document.add(new Paragraph(mention, FONT_BODY));
-            }
-
-            document.add(new Paragraph(" "));
-            document.add(new Paragraph("Arrêtée la présente facture à la somme de : " + AmountInWords.dirhams(grandTotal) + ".", FONT_BODY_BOLD));
-
-            // Payment terms and bank details
-            String terms = branding != null && branding.paymentTerms() != null ? branding.paymentTerms()
-                    : "Paiement par virement bancaire ou chèque à l'ordre de " + issuerName + ".";
-            Paragraph termsP = new Paragraph("\nConditions de règlement : " + terms, FONT_BODY);
-            document.add(termsP);
-            if (branding != null && branding.rib() != null) {
-                document.add(new Paragraph(join(" · ", prefixed("Banque : ", branding.bankName()), "RIB : " + branding.rib()), FONT_BODY));
-            }
-
-            document.close();
-            return out.toByteArray();
+        try {
+            return InvoicePdfRenderer.render(invoice, partner, card, org, branding, vatRows);
         } catch (Exception e) {
             log.error("Failed to generate invoice PDF", e);
             throw new RuntimeException("Error generating invoice PDF", e);
         }
-    }
-
-    /** A line's VAT rate as a fraction (0.2), accepting either key and a percentage (20) by mistake. */
-    private BigDecimal vatRate(Map<String, Object> line) {
-        Object raw = line.get("vatRate") != null ? line.get("vatRate") : line.get("taxRate");
-        BigDecimal rate = toBigDecimal(raw, new BigDecimal("0.20"));
-        if (rate.compareTo(BigDecimal.ONE) > 0) {
-            rate = rate.movePointLeft(2);
-        }
-        return rate.setScale(4, RoundingMode.HALF_UP).stripTrailingZeros();
-    }
-
-    private static String percent(BigDecimal rate) {
-        return rate.multiply(new BigDecimal("100")).stripTrailingZeros().toPlainString() + "%";
     }
 
     private static Image logo(InvoiceBranding branding) {
@@ -323,7 +99,7 @@ public class PdfDocumentService {
     }
 
     /**
-     * The footer printed at the bottom of every invoice page: the issuer's legal identifiers
+     * The footer printed at the bottom of every statement and expense report page: the issuer's legal identifiers
      * (each one that is filled in, never invented), its address, then the custom footer text.
      */
     static List<String> footerLines(String issuer, InvoiceBranding b) {

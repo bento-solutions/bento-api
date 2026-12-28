@@ -28,25 +28,25 @@ class InvoiceFooterTest {
 
     @Test
     void legalIdentifiersAreInTheFooterOfEveryInvoice() throws Exception {
-        InvoiceBranding b = new InvoiceBranding("Atlas Conseil SARL", "12 rue Ibn Batouta, Casablanca", "+212 522 00 00 00", null, null,
+        InvoiceBranding b = new InvoiceBranding("Atlas Conseil SARL", "12 rue Ibn Batouta\nCasablanca", "+212 522 00 00 00", null, null,
                 "001234567000089", "1234567", "Casablanca 98765", null, null, "100 000 MAD", "Attijariwafa Bank",
                 "007 780 0001234567890123 45", null, null, null, "Merci pour votre confiance");
         String text = page1(pdf.generateInvoicePdf(invoice(), null, null, null, b));
-        assertThat(text).contains("ICE : 001234567000089", "IF : 1234567", "RC : Casablanca 98765",
-                "au capital de 100 000 MAD", "Siège : 12 rue Ibn Batouta", "Tél : +212 522 00 00 00",
-                "Banque : Attijariwafa Bank · RIB : 007 780 0001234567890123 45", "Merci pour votre confiance", "Page 1");
+        assertThat(text).contains("RC Casablanca 98765 · IF 1234567 · ICE 001234567000089 · Tél. +212 522 00 00 00",
+                "au capital de 100 000 MAD · Siège social : 12 rue Ibn Batouta, Casablanca",
+                "Attijariwafa Bank", "007 780 0001234567890123 45", "Merci pour votre confiance", "Page 1 / 1");
     }
 
     @Test
     void identifiersPrintEvenWithoutAnIce() throws Exception {
         InvoiceBranding b = new InvoiceBranding("Atlas Conseil SARL", null, null, null, null,
                 null, "1234567", null, null, null, null, null, null, null, null, null, null);
-        assertThat(page1(pdf.generateInvoicePdf(invoice(), null, null, null, b))).contains("IF : 1234567");
+        assertThat(page1(pdf.generateInvoicePdf(invoice(), null, null, null, b))).contains("IF 1234567");
     }
 
     @Test
     void nothingIsInventedWhenNothingIsFilledIn() throws Exception {
         String text = page1(pdf.generateInvoicePdf(invoice(), null, null, null, null));
-        assertThat(text).contains("Document émis par Bento CRM.").doesNotContain("ICE :", "RIB :");
+        assertThat(text).contains("Document émis par Bento CRM.").doesNotContain("ICE", "RIB");
     }
 }
