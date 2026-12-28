@@ -1,6 +1,7 @@
 package com.bento.crm.common.pdf;
 
 import com.bento.crm.organization.model.Organization;
+import com.bento.crm.partner.model.CustomerCard;
 import com.bento.crm.partner.model.Partner;
 import com.bento.crm.proposal.model.Proposal;
 import com.lowagie.text.Chunk;
@@ -79,20 +80,23 @@ final class DevisPdfRenderer {
 
     private final Proposal proposal;
     private final Partner client;
+    private final CustomerCard card;
     private final Organization org;
     private final InvoiceBranding b;
     private final Color accent;
 
-    private DevisPdfRenderer(Proposal proposal, Partner client, Organization org, InvoiceBranding branding) {
+    private DevisPdfRenderer(Proposal proposal, Partner client, CustomerCard card, Organization org, InvoiceBranding branding) {
         this.proposal = proposal;
         this.client = client;
+        this.card = card;
         this.org = org;
         this.b = branding;
         this.accent = branding != null && branding.accent() != null ? branding.accent() : DEFAULT_ACCENT;
     }
 
-    static byte[] render(Proposal proposal, Partner client, Organization org, InvoiceBranding branding) throws Exception {
-        return new DevisPdfRenderer(proposal, client, org, branding).render();
+    static byte[] render(Proposal proposal, Partner client, CustomerCard card, Organization org,
+                         InvoiceBranding branding) throws Exception {
+        return new DevisPdfRenderer(proposal, client, card, org, branding).render();
     }
 
     // ------------------------------------------------------------------ layout
@@ -200,34 +204,22 @@ final class DevisPdfRenderer {
 
         PdfPCell c = card(CARD_BG, CARD_BORDER);
         c.addElement(label("CLIENT"));
-        Map<String, Object> company = client != null && client.getCompany() != null ? client.getCompany() : Map.of();
-        String companyName = client != null && notBlank(client.getCompanyName()) ? client.getCompanyName() : null;
-        String personName = client != null ? client.getName() : null;
-        c.addElement(para(companyName != null ? companyName : (personName != null ? personName : "Client"), font(true, 11.5f, INK), 15, 9));
+        ClientIdentity who = ClientIdentity.of(client, card);
+        c.addElement(para(who.name(), font(true, 11.5f, INK), 15, 9));
         Font f = font(false, 9.5f, TEXT);
         List<String> body = new ArrayList<>();
-        String industry = str(company.get("industry"));
+        String industry = client != null && client.getCompany() != null ? str(client.getCompany().get("industry")) : null;
         if (industry != null) body.add(industry);
-        String address = str(company.get("address"));
-        if (address != null && !address.equalsIgnoreCase("Main Office Address")) {
-            body.addAll(splitLines(address));
-        } else if (client != null) {
-            String city = join(", ", client.getCity(), client.getCountry());
-            if (city != null) body.add(city);
-        }
-        if (companyName != null && personName != null && !personName.equalsIgnoreCase(companyName)) {
-            body.add("À l'attention de " + personName);
-        }
+        body.addAll(who.address());
+        if (who.attention() != null) body.add("À l'attention de " + who.attention());
         if (client != null) {
             String contact = join(" · ", prefixed("Tél. ", client.getPhone()), client.getEmail());
             if (contact != null) body.add(contact);
         }
         for (int i = 0; i < body.size(); i++) c.addElement(para(body.get(i), f, 14, i == 0 ? 5 : 0));
         Font small = font(false, 8.5f, TEXT);
-        String ice = str(company.get("ice"));
-        String rc = str(company.get("rc"));
-        if (ice != null) c.addElement(para("ICE " + ice, small, 13, 7));
-        if (rc != null) c.addElement(para("RC " + rc, small, 13, ice == null ? 7 : 0));
+        if (who.ice() != null) c.addElement(para("ICE " + who.ice(), small, 13, 7));
+        if (who.rc() != null) c.addElement(para("RC " + who.rc(), small, 13, who.ice() == null ? 7 : 0));
         t.addCell(c);
         return t;
     }
@@ -363,7 +355,8 @@ final class DevisPdfRenderer {
         words.addElement(para("Devis valable " + VALIDITY_DAYS + " jours, à retourner signé avec la mention «\u00A0Bon pour accord\u00A0».",
                 small, 13, 10));
         String terms = b != null && notBlank(b.paymentTerms()) ? b.paymentTerms()
-                : "Règlement par virement (coordonnées ci-dessous) ou par chèque à l'ordre de " + issuerName() + ".";
+                // Without a RIB in the invoice template there are no bank details below to point to.
+                : "Règlement par virement" + (notBlank(b == null ? null : b.rib()) ? " (coordonnées ci-dessous)" : "") + " ou par chèque à l'ordre de " + issuerName() + ".";
         words.addElement(para(terms, small, 13, 5));
         t.addCell(words);
         t.addCell(plain());

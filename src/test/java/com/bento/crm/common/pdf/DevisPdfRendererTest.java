@@ -30,7 +30,7 @@ class DevisPdfRendererTest {
 
     @Test
     void devisPrintsTheLinesTotalsAmountInWordsAndIdentity() throws Exception {
-        byte[] pdf = DevisPdfRenderer.render(sampleProposal(), sampleClient(), sampleOrg(), sampleBranding());
+        byte[] pdf = DevisPdfRenderer.render(sampleProposal(), sampleClient(), null, sampleOrg(), sampleBranding());
 
         String preview = System.getProperty("devis.preview");
         if (preview != null) Files.write(Path.of(preview), pdf);
@@ -50,7 +50,7 @@ class DevisPdfRendererTest {
         p.setLines(null);
         p.setProposalNumber(null);
         p.setOpportunityValue(new BigDecimal("1000"));
-        byte[] pdf = DevisPdfRenderer.render(p, null, null, null);
+        byte[] pdf = DevisPdfRenderer.render(p, null, null, null, null);
         String text = flat(new PdfTextExtractor(new PdfReader(pdf)).getTextFromPage(1));
         assertThat(text).contains("DEV-", "1 000,00", "1 200,00 MAD", "Document émis par Bento CRM.");
     }
@@ -62,7 +62,7 @@ class DevisPdfRendererTest {
         p.setLines(List.of(
                 Map.of("product", "Pilotage de la société", "qty", 1, "unitPrice", 9000),
                 Map.of("product", "Portail client", "qty", 2, "unitPrice", 3000, "vatRate", 0.10)));
-        byte[] pdf = DevisPdfRenderer.render(p, sampleClient(), sampleOrg(), sampleBranding());
+        byte[] pdf = DevisPdfRenderer.render(p, sampleClient(), null, sampleOrg(), sampleBranding());
 
         String preview = System.getProperty("devis.preview.novat");
         if (preview != null) Files.write(Path.of(preview), pdf);
@@ -79,7 +79,7 @@ class DevisPdfRendererTest {
                 Map.of("product", "A", "qty", 1, "unitPrice", 9000),
                 Map.of("product", "B", "qty", 2, "unitPrice", 3000, "vatRate", 0.10)));
         String text = flat(new PdfTextExtractor(new PdfReader(
-                DevisPdfRenderer.render(p, null, null, null))).getTextFromPage(1));
+                DevisPdfRenderer.render(p, null, null, null, null))).getTextFromPage(1));
         assertThat(text).contains("Total HT", "15 000,00 MAD", "TVA 10", "600,00 MAD", "TVA 20", "1 800,00 MAD",
                 "Total TTC", "17 400,00 MAD");
     }
@@ -91,8 +91,18 @@ class DevisPdfRendererTest {
         p.setLines(null);
         p.setOpportunityValue(new BigDecimal("1000"));
         String text = flat(new PdfTextExtractor(new PdfReader(
-                DevisPdfRenderer.render(p, null, null, null))).getTextFromPage(1));
+                DevisPdfRenderer.render(p, null, null, null, null))).getTextFromPage(1));
         assertThat(text).contains("Total à payer", "Mille dirhams (1 000,00 MAD).").doesNotContain("1 200,00", "TTC");
+    }
+
+    @Test
+    void theTextPointsToTheBankDetailsOnlyWhenThereAreSome() throws Exception {
+        String with = flat(new PdfTextExtractor(new PdfReader(
+                DevisPdfRenderer.render(sampleProposal(), sampleClient(), null, sampleOrg(), sampleBranding()))).getTextFromPage(1));
+        assertThat(with).contains("coordonnées ci-dessous", "RÈGLEMENT PAR VIREMENT", "011 519 0000012050005349 21");
+        String without = flat(new PdfTextExtractor(new PdfReader(
+                DevisPdfRenderer.render(sampleProposal(), sampleClient(), null, sampleOrg(), null))).getTextFromPage(1));
+        assertThat(without).contains("Règlement par virement ou par chèque").doesNotContain("ci-dessous) ou", "RIB");
     }
 
     /** The extracted text with every run of spaces, no-break ones included, as one space. */

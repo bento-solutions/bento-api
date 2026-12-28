@@ -287,7 +287,7 @@ public class InvoiceController {
             partner = partnerRepository.findByOrganizationIdAndId(invoice.getOrganizationId(), invoice.getPartnerId()).orElse(null);
         }
         Organization org = organizationRepository.findById(invoice.getOrganizationId()).orElse(null);
-        byte[] pdf = pdfDocumentService.generateInvoicePdf(invoice, partner, org,
+        byte[] pdf = pdfDocumentService.generateInvoicePdf(invoice, partner, invoiceTemplateService.cardOf(partner), org,
                 invoiceTemplateService.brandingFor(invoice, partner),
                 com.bento.crm.invoice.service.InvoiceVat.breakdown(invoice, vatDetermination.mentions(invoice.getOrganizationId())));
 

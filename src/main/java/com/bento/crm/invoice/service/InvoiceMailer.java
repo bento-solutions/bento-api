@@ -64,7 +64,7 @@ public class InvoiceMailer {
         variables.replaceAll((k, v) -> HtmlUtils.htmlEscape(v));
         variables.put("payButton", payButton(invoice));
 
-        byte[] pdf = pdfDocumentService.generateInvoicePdf(invoice, partner, org,
+        byte[] pdf = pdfDocumentService.generateInvoicePdf(invoice, partner, invoiceTemplateService.cardOf(partner), org,
                 invoiceTemplateService.brandingFor(invoice, partner));
         emailService.sendHtmlWithAttachment(to, "Facture n° " + number, "invoice-email", variables,
                 new EmailService.Attachment("facture-" + number + ".pdf", pdf, "application/pdf"));

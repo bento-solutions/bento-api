@@ -115,7 +115,7 @@ public class ProposalController {
         }
         Organization org = organizationRepository.findById(proposal.getOrganizationId()).orElse(null);
         // Dressed like the invoices: the same legal identity, logo, accent and bank details.
-        byte[] pdf = pdfDocumentService.generateProposalPdf(proposal, partner, org,
+        byte[] pdf = pdfDocumentService.generateProposalPdf(proposal, partner, invoiceTemplateService.cardOf(partner), org,
                 invoiceTemplateService.brandingFor(proposal.getOrganizationId(), partner));
 
         String filename = "Devis_" + proposal.getProposalNumber() + ".pdf";

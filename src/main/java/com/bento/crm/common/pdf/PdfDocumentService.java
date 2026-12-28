@@ -2,6 +2,7 @@ package com.bento.crm.common.pdf;
 
 import com.bento.crm.invoice.model.Invoice;
 import com.bento.crm.organization.model.Organization;
+import com.bento.crm.partner.model.CustomerCard;
 import com.bento.crm.partner.model.Partner;
 import com.bento.crm.proposal.model.Proposal;
 import com.bento.crm.purchaseorder.model.PurchaseOrder;
@@ -39,25 +40,22 @@ public class PdfDocumentService {
     private static final Font FONT_MUTED = FontFactory.getFont(FontFactory.HELVETICA, 8, MUTED_TEXT);
     private static final Font FONT_TABLE_HEADER = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, PRIMARY_COLOR);
 
-    public byte[] generateInvoicePdf(Invoice invoice, Partner partner, Organization org) {
-        return generateInvoicePdf(invoice, partner, org, null);
-    }
-
     /**
      * The invoice PDF, dressed with the organization's template or the customer's brand: logo,
      * accent colour, the issuer's legal identifiers (ICE, IF, RC, patente, CNSS), a VAT breakdown
-     * per rate, the amount in words, bank details and a footer.
+     * per rate, the amount in words, bank details and a footer. The client is named from its card.
      */
-    public byte[] generateInvoicePdf(Invoice invoice, Partner partner, Organization org, InvoiceBranding branding) {
-        return generateInvoicePdf(invoice, partner, org, branding, null);
+    public byte[] generateInvoicePdf(Invoice invoice, Partner partner, CustomerCard card, Organization org,
+                                     InvoiceBranding branding) {
+        return generateInvoicePdf(invoice, partner, card, org, branding, null);
     }
 
     /**
      * With the invoice's VAT breakdown per code (phase 3): one VAT row per rate, the exemption
      * mentions under the totals, and the advances a final invoice deducts.
      */
-    public byte[] generateInvoicePdf(Invoice invoice, Partner partner, Organization org, InvoiceBranding branding,
-                                     List<com.bento.crm.invoice.dto.InvoiceResponse.VatBreakdownRow> vatRows) {
+    public byte[] generateInvoicePdf(Invoice invoice, Partner partner, CustomerCard card, Organization org,
+                                     InvoiceBranding branding, List<com.bento.crm.invoice.dto.InvoiceResponse.VatBreakdownRow> vatRows) {
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             String issuer = branding != null && branding.legalName() != null ? branding.legalName()
                     : (org != null && org.getName() != null ? org.getName() : "Bento CRM");
@@ -126,27 +124,17 @@ public class PdfDocumentService {
             clientCell.setPadding(10);
 
             clientCell.addElement(new Paragraph(invoice.getType() == Invoice.InvoiceType.VENDOR ? "FOURNISSEUR :" : "FACTURÉ À :", sectionFont));
-            String clientName = partner != null && partner.getName() != null ? partner.getName() : (invoice.getCustomerName() != null ? invoice.getCustomerName() : "Client");
-            clientCell.addElement(new Paragraph(clientName, FONT_SUBTITLE));
+            ClientIdentity who = ClientIdentity.of(partner, card, invoice);
+            clientCell.addElement(new Paragraph(who.name(), FONT_SUBTITLE));
+            addLine(clientCell, prefixed("À l'attention de ", who.attention()), FONT_BODY);
+            for (String l : who.address()) addLine(clientCell, l, FONT_BODY);
+            addLine(clientCell, prefixed("ICE : ", who.ice()), FONT_BODY);
+            addLine(clientCell, prefixed("RC : ", who.rc()), FONT_BODY);
             if (partner != null) {
-                if (partner.getCompanyName() != null && !partner.getCompanyName().isBlank()) {
-                    clientCell.addElement(new Paragraph(partner.getCompanyName(), FONT_BODY));
-                }
-                if (invoice.getDeliveryAddress() != null && !invoice.getDeliveryAddress().isBlank()) {
-                    clientCell.addElement(new Paragraph(invoice.getDeliveryAddress(), FONT_BODY));
-                } else if (partner.getCity() != null) {
-                    clientCell.addElement(new Paragraph(partner.getCity() + (partner.getCountry() != null ? ", " + partner.getCountry() : ""), FONT_BODY));
-                }
-                Object ice = partner.getCompany() != null ? partner.getCompany().get("ice") : null;
-                if (ice == null && invoice.getVatNumber() != null && !invoice.getVatNumber().isBlank()) {
-                    ice = invoice.getVatNumber();
-                }
-                if (ice != null) clientCell.addElement(new Paragraph("ICE : " + ice, FONT_BODY));
-                if (partner.getEmail() != null) clientCell.addElement(new Paragraph("Email : " + partner.getEmail(), FONT_BODY));
-                if (partner.getPhone() != null) clientCell.addElement(new Paragraph("Tél : " + partner.getPhone(), FONT_BODY));
-            } else if (invoice.getDeliveryAddress() != null && !invoice.getDeliveryAddress().isBlank()) {
-                clientCell.addElement(new Paragraph(invoice.getDeliveryAddress(), FONT_BODY));
+                addLine(clientCell, prefixed("Email : ", partner.getEmail()), FONT_BODY);
+                addLine(clientCell, prefixed("Tél : ", partner.getPhone()), FONT_BODY);
             }
+            addLine(clientCell, prefixed("Adresse de livraison : ", who.deliveryAddress()), FONT_BODY);
             clientTable.addCell(clientCell);
             document.add(clientTable);
 
@@ -1105,17 +1093,14 @@ public class PdfDocumentService {
         addTableCell(table, formatNumber(balance), Element.ALIGN_RIGHT, FONT_BODY_BOLD);
     }
 
-    public byte[] generateProposalPdf(Proposal proposal, Partner client, Organization org) {
-        return generateProposalPdf(proposal, client, org, null);
-    }
-
     /**
      * The devis PDF, dressed with the same identity as the invoices (legal name and identifiers,
      * logo, accent, bank details): see {@link DevisPdfRenderer} for the layout.
      */
-    public byte[] generateProposalPdf(Proposal proposal, Partner client, Organization org, InvoiceBranding branding) {
+    public byte[] generateProposalPdf(Proposal proposal, Partner client, CustomerCard card, Organization org,
+                                      InvoiceBranding branding) {
         try {
-            return DevisPdfRenderer.render(proposal, client, org, branding);
+            return DevisPdfRenderer.render(proposal, client, card, org, branding);
         } catch (Exception e) {
             log.error("Failed to generate proposal PDF", e);
             throw new RuntimeException("Error generating proposal PDF", e);

@@ -12,7 +12,9 @@ import com.bento.crm.invoice.dto.InvoiceTemplateRequest;
 import com.bento.crm.invoice.model.Invoice;
 import com.bento.crm.invoice.model.InvoiceTemplate;
 import com.bento.crm.invoice.repository.InvoiceTemplateRepository;
+import com.bento.crm.partner.model.CustomerCard;
 import com.bento.crm.partner.model.Partner;
+import com.bento.crm.partner.repository.CustomerCardRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -34,6 +36,7 @@ public class InvoiceTemplateService {
     private final InvoiceTemplateRepository templateRepository;
     private final BrandRepository brandRepository;
     private final FileStorageService fileStorageService;
+    private final CustomerCardRepository customerCardRepository;
 
     /** The caller's template, or an empty one when none has been saved. */
     public InvoiceTemplate getTemplate() {
@@ -87,6 +90,12 @@ public class InvoiceTemplateService {
                 .flatMap(id -> brandRepository.findByOrganizationIdAndId(orgId, id))
                 .or(() -> brandRepository.findDefaultByOrganizationId(orgId));
         return branding(templateFor(orgId), brand.orElse(null));
+    }
+
+    /** The partner's customer card, whose legal details its devis and invoices print; null when it has none. */
+    public CustomerCard cardOf(Partner partner) {
+        return partner == null ? null
+                : customerCardRepository.findByOrganizationIdAndPartnerId(partner.getOrganizationId(), partner.getId()).orElse(null);
     }
 
     /** Logo and accent colour for the public pay page: the same choice the PDF makes. */

@@ -96,7 +96,8 @@ public class PortalService {
                 .orElseThrow(() -> new ResourceNotFoundException("Invoice not found"));
         var partner = partnerRepository.findByOrganizationIdAndId(p.organizationId(), p.partnerId()).orElse(null);
         var org = organizationRepository.findById(p.organizationId()).orElse(null);
-        byte[] pdf = pdfDocumentService.generateInvoicePdf(inv, partner, org, invoiceTemplateService.brandingFor(inv, partner));
+        byte[] pdf = pdfDocumentService.generateInvoicePdf(inv, partner, invoiceTemplateService.cardOf(partner), org,
+                invoiceTemplateService.brandingFor(inv, partner));
         String name = "facture-" + (inv.getInvoiceNumber() != null ? inv.getInvoiceNumber() : inv.getId().toString().substring(0, 8)) + ".pdf";
         return Map.entry(name.replaceAll("[^A-Za-z0-9._-]", "_"), pdf);
     }

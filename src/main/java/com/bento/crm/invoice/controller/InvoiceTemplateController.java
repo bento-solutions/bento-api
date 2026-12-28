@@ -9,6 +9,7 @@ import com.bento.crm.invoice.model.Invoice;
 import com.bento.crm.invoice.model.InvoiceTemplate;
 import com.bento.crm.invoice.service.InvoiceTemplateService;
 import com.bento.crm.organization.repository.OrganizationRepository;
+import com.bento.crm.partner.model.CustomerCard;
 import com.bento.crm.partner.model.Partner;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -80,11 +81,11 @@ public class InvoiceTemplateController {
         sample.setId(UUID.randomUUID());
         Partner customer = new Partner();
         customer.setName("Client Exemple SARL");
-        customer.setCity("Casablanca");
-        customer.setCountry("Maroc");
         customer.setEmail("compta@client-exemple.ma");
-        customer.setCompany(Map.of("ice", "001234567000089"));
-        byte[] pdf = pdfDocumentService.generateInvoicePdf(sample, customer,
+        CustomerCard card = CustomerCard.builder().name("Client Exemple SARL").ice("001234567000089").rc("123456")
+                .addresses(List.of(Map.of("streetAddress", "25, boulevard Exemple", "postalCode", "20000", "city", "Casablanca")))
+                .build();
+        byte[] pdf = pdfDocumentService.generateInvoicePdf(sample, customer, card,
                 organizationRepository.findById(orgId).orElse(null), invoiceTemplateService.brandingFor(brandId));
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"apercu-facture.pdf\"")

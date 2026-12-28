@@ -247,7 +247,7 @@ public class PaymentLinkService {
         Invoice invoice = invoiceOf(link);
         Partner partner = partnerOf(invoice);
         Organization org = organizationRepository.findById(invoice.getOrganizationId()).orElse(null);
-        byte[] pdf = pdfDocumentService.generateInvoicePdf(invoice, partner, org,
+        byte[] pdf = pdfDocumentService.generateInvoicePdf(invoice, partner, invoiceTemplateService.cardOf(partner), org,
                 invoiceTemplateService.brandingFor(invoice, partner));
         return new PublicPdf("facture-" + numberOf(invoice) + ".pdf", pdf);
     }
