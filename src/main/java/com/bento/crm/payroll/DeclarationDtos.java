@@ -25,14 +25,14 @@ public final class DeclarationDtos {
     /**
      * A declaration's state. status TO_PREPARE, FILED or PAID; payrollValidated false while the month's payroll is not
      * validated (nothing to declare yet). amount: what is due (CNSS contributions, IR withheld). overdue: past the due
-     * date and not paid (or, for the DTS, not filed).
+     * date and not paid (or, for the DTS, not filed). CIMR: only its payment is recorded, and Bento knows no due date (null).
      */
     public record State(String kind, String period, String status, LocalDate dueDate, boolean overdue, boolean payrollValidated,
                         BigDecimal amount, LocalDate filedOn, LocalDate paidOn, String paymentMethod, String paymentReference,
                         String receiptNumber, BigDecimal principal, BigDecimal penalty, BigDecimal surcharge, String note,
                         Instant fileGeneratedAt) {}
 
-    public record Month(String period, State cnss, State ir) {}
+    public record Month(String period, State cnss, State ir, State cimr) {}
 
     public record Overview(int year, Employer employer, List<Month> months, State dts) {}
 
@@ -67,6 +67,14 @@ public final class DeclarationDtos {
 
     public record Ir(State state, Employer employer, int employees, BigDecimal paid, BigDecimal grossTaxable, BigDecimal netTaxable,
                      BigDecimal ir, List<IrRow> rows) {}
+
+    // ── CIMR ──
+
+    public record CimrRow(String employeeId, String name, String cimrNumber, BigDecimal base, BigDecimal employeeRate, BigDecimal employee,
+                          BigDecimal employerRate, BigDecimal employer, BigDecimal total) {}
+
+    /** The month's CIMR contributions, of the affiliated employees only, and their payment. */
+    public record Cimr(State state, BigDecimal employee, BigDecimal employer, BigDecimal total, List<CimrRow> rows) {}
 
     // ── DTS ──
 

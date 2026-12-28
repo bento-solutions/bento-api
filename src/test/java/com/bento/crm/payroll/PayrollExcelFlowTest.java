@@ -459,7 +459,7 @@ class PayrollExcelFlowTest extends IntegrationTestBase {
         BigDecimal cnssDue = json(get(cnssPath), s.token(), null, 200).get("state").get("amount").decimalValue();
         BigDecimal irDue = json(get(irPath), s.token(), null, 200).get("state").get("amount").decimalValue();
         List<Map<String, Cell>> declared = rows(wb.getSheet("Declarations"), "Month");
-        assertThat(declared).as("the validated month only, and the totals").hasSize(3);
+        assertThat(declared).as("the validated month only, and the totals").hasSize(4);
         assertThat(number(row(declared, "Declaration", "CNSS"), "Due for the whole declaration")).isEqualByComparingTo(cnssDue);
         assertThat(number(row(declared, "Declaration", "Income tax (IR)"), "Due less paid")).isEqualByComparingTo(irDue);
         BigDecimal slip = BigDecimal.ZERO;
@@ -471,9 +471,11 @@ class PayrollExcelFlowTest extends IntegrationTestBase {
         assertThat(slip).as("the contributions of the CNSS declaration").isEqualByComparingTo(cnssDue);
         assertThat(number(due(wb, MONTH, "Income tax (IR)"), "Due")).isEqualByComparingTo(irDue);
         Map<String, Cell> cimr = due(wb, MONTH, "CIMR");
-        assertThat(cimr.get("Paid")).as("no payment record: nothing is claimed").isNull();
-        assertThat(cimr.get("Remaining")).isNull();
-        assertThat(number(cimr, "Payment not known")).isEqualByComparingTo(number(cimr, "Due"));
+        assertThat(text(cimr, "Payment")).isEqualTo("Not paid");
+        assertThat(number(cimr, "Paid")).isEqualByComparingTo("0");
+        assertThat(number(cimr, "Remaining")).isEqualByComparingTo(number(cimr, "Due"));
+        assertThat(cimr.get("Deadline")).as("Bento knows no CIMR deadline").isNull();
+        assertThat(text(row(declared, "Declaration", "CIMR"), "Status")).isEqualTo("Not paid");
         Map<String, Cell> draft = due(wb, DRAFT, "AMO");
         assertThat(text(draft, "Payroll")).isEqualTo("Draft");
         assertThat(draft.get("Due")).isNull();
@@ -539,6 +541,41 @@ class PayrollExcelFlowTest extends IntegrationTestBase {
         assertThat(text(payments.get(0), "Contributions on this account")).isEqualTo("CIMR");
         assertThat(number(payments.get(0), "Amount")).isEqualByComparingTo("1200");
 
+        // The CIMR: refused when it can't be right, then recorded, and it blocks reopening the month like the others.
+        String cimrPath = "/payroll-declarations/cimr/" + MONTH;
+        JsonNode owed = json(get(cimrPath), s.token(), null, 200);
+        BigDecimal cimrDue = owed.get("state").get("amount").decimalValue();
+        assertThat(cimrDue).isPositive().isEqualByComparingTo(number(cimr, "Due"))
+                .isEqualByComparingTo(owed.get("employee").decimalValue().add(owed.get("employer").decimalValue()));
+        assertThat(owed.get("rows")).singleElement().satisfies(r -> {
+            assertThat(r.get("name").asText()).isEqualTo("Karim Alaoui");
+            assertThat(r.get("cimrNumber").asText()).isEqualTo("C-77");
+            assertThat(r.get("employerRate").decimalValue()).isEqualByComparingTo("0.078");
+        });
+        json(put(cimrPath + "/status"), s.token(), "{\"status\": \"FILED\"}", 400);
+        json(put(cimrPath + "/status"), s.token(), "{\"status\": \"PAID\"}", 400);
+        json(put(cimrPath + "/status"), s.token(), "{\"status\": \"PAID\", \"paidOn\": \"2099-01-01\"}", 400);
+        json(put(cimrPath + "/status"), s.token(), "{\"status\": \"PAID\", \"paidOn\": \"" + today + "\", \"paymentMethod\": \"SIR\"}", 400);
+        json(put(cimrPath + "/status"), s.token(), "{\"status\": \"PAID\", \"paidOn\": \"" + today + "\", \"principal\": -1}", 400);
+        json(put("/payroll-declarations/cimr/" + DRAFT + "/status"), s.token(), "{\"status\": \"PAID\", \"paidOn\": \"" + today + "\"}", 400);
+        JsonNode st = json(put(cimrPath + "/status"), s.token(), "{\"status\": \"PAID\", \"paidOn\": \"%s\", \"paymentReference\": \"VIR-7\"}"
+                .formatted(today), 200);
+        assertThat(st.get("principal").decimalValue()).as("the whole amount unless another is given").isEqualByComparingTo(cimrDue);
+        assertThat(st.hasNonNull("filedOn")).isFalse();
+        assertThat(json(get("/payroll-declarations?year=" + MONTH.getYear()), s.token(), null, 200).get("months").get(MONTH.getMonthValue() - 1)
+                .get("cimr").get("status").asText()).isEqualTo("PAID");
+        assertThat(json(post("/payroll-calcs/" + id + "/reopen"), s.token(), null, 409).get("detail").asText()).contains("CIMR");
+        XSSFWorkbook settled = xlsx(get(CONTRIBUTIONS + "?lang=en&contributions=CIMR&period=" + MONTH), s.token(), null, "contributions-cimr.xlsx");
+        assertThat(text(due(settled, MONTH, "CIMR"), "Payment")).isEqualTo("Paid");
+        assertThat(number(due(settled, MONTH, "CIMR"), "Paid")).isEqualByComparingTo(cimrDue);
+        assertThat(number(due(settled, MONTH, "CIMR"), "Remaining")).isEqualByComparingTo("0");
+        assertThat(day(due(settled, MONTH, "CIMR"), "Paid on")).isEqualTo(HrLeaveService.today());
+        assertThat(text(row(rows(settled.getSheet("Declarations"), "Month"), "Declaration", "CIMR"), "Reference")).isEqualTo("VIR-7");
+        // Undone: due again.
+        st = json(put(cimrPath + "/status"), s.token(), "{\"status\": \"TO_PREPARE\"}", 200);
+        assertThat(st.get("status").asText()).isEqualTo("TO_PREPARE");
+        assertThat(st.hasNonNull("paidOn")).isFalse();
+
         // Paid without an amount: said so, nothing guessed.
         jdbc.update("UPDATE payroll_declaration SET principal = NULL WHERE kind = 'CNSS_BDS' AND organization_id = ?", orgIdOf(s.token()));
         assertThat(text(due(xlsx(get(CONTRIBUTIONS + "?lang=en&period=" + MONTH), s.token(), null, "contributions-x.xlsx"), MONTH, "CNSS"), "Payment"))
@@ -583,6 +620,8 @@ class PayrollExcelFlowTest extends IntegrationTestBase {
         Map<String, String> jobs = new LinkedHashMap<>();
         for (JsonNode j : json(get("/access/job-roles"), s.token(), null, 200)) jobs.put(j.get("code").asText(), j.get("id").asText());
         json(get(month), as(s.token(), jobs.get("HR_OFFICER")), null, 403);
+        json(get("/payroll-declarations/cimr/" + MONTH), as(s.token(), jobs.get("HR_OFFICER")), null, 403);
+        json(put("/payroll-declarations/cimr/" + MONTH + "/status"), as(s.token(), jobs.get("HR_OFFICER")), "{\"status\": \"TO_PREPARE\"}", 403);
         json(get(month), as(s.token(), jobs.get("SALES_REP")), null, 403);
         xlsx(get(month), as(s.token(), jobs.get("PAYROLL_OFFICER")), null, "contributions-officer.xlsx");
         assertThat(ApiTokenPaths.allows("GET", CONTRIBUTIONS, Set.of("payroll:read", "payroll:write"))).isFalse();

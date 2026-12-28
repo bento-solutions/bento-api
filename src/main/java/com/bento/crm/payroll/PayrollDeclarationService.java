@@ -31,6 +31,7 @@ import java.util.stream.Collectors;
  *   checked, and the DS_ file for DAMANCOM ({@link CnssBds}).</li>
  *   <li><b>IR</b> (monthly, due within the next month, CGI art. 174-I): the bordereau-avis summary; the payment itself
  *   is made on Simpl-IR, and its reference is kept for the annual declaration.</li>
+ *   <li><b>CIMR</b> (monthly): what is due and its payment; nothing is filed from here.</li>
  *   <li><b>DTS</b> (ex 9421, yearly, before 1 March, CGI art. 79): the Simpl-IR EDI XML file ({@link DtsXml}).</li>
  * </ul>
  * The employer's identifiers are read from Settings → Invoice template; only the DGI commune code is kept here.
@@ -42,6 +43,7 @@ public class PayrollDeclarationService {
     public static final String CNSS = "CNSS_BDS";
     public static final String IR = "IR_MONTHLY";
     public static final String DTS = "DTS_ANNUAL";
+    public static final String CIMR = "CIMR";
     static final Set<String> PAYMENT_METHODS = Set.of("ES", "CH", "SIR");
     /** Professional-expense rates the DGI référentiel codes (Annexe 2, TPP.xx.2009, valid to 2999). */
     static final Set<Integer> PRO_RATE_CODES = Set.of(20, 25, 35, 40, 45);
@@ -149,11 +151,12 @@ public class PayrollDeclarationService {
         Map<String, BigDecimal[]> totals = new HashMap<>();
         jdbc.query("""
                 SELECT r.period, sum(p.cnss_employee + p.amo_employee + p.cnss_employer + p.amo_employer + p.family_allowance + p.training_tax) AS cnss,
-                       sum(p.ir) AS ir
+                       sum(p.ir) AS ir, sum(p.cimr_employee + p.cimr_employer) AS cimr
                 FROM payroll_calc_run r JOIN payslip p ON p.calc_run_id = r.id
                 WHERE r.organization_id = ? AND r.status = 'VALIDATED' AND r.deleted_at IS NULL AND r.period LIKE ?
                 GROUP BY r.period
-                """, rs -> { totals.put(rs.getString("period"), new BigDecimal[]{rs.getBigDecimal("cnss"), rs.getBigDecimal("ir")}); },
+                """, rs -> { totals.put(rs.getString("period"), new BigDecimal[]{rs.getBigDecimal("cnss"), rs.getBigDecimal("ir"),
+                        rs.getBigDecimal("cimr")}); },
                 orgId, year + "-%");
         List<Month> months = new ArrayList<>();
         for (int m = 1; m <= 12; m++) {
@@ -162,7 +165,8 @@ public class PayrollDeclarationService {
             BigDecimal[] t = totals.get(p);
             boolean validated = t != null || validatedRun(orgId, p) != null;
             months.add(new Month(p, state(CNSS, p, rows.get(CNSS + "|" + p), cnssDue(ym), validated, t == null ? null : t[0]),
-                    state(IR, p, rows.get(IR + "|" + p), irDue(ym), validated, t == null ? null : t[1])));
+                    state(IR, p, rows.get(IR + "|" + p), irDue(ym), validated, t == null ? null : t[1]),
+                    state(CIMR, p, rows.get(CIMR + "|" + p), null, validated, t == null ? null : t[2])));
         }
         boolean anyValidated = !totals.isEmpty();
         State dts = state(DTS, String.valueOf(year), rows.get(DTS + "|" + year), dtsDue(year), anyValidated, null);
@@ -395,6 +399,28 @@ public class PayrollDeclarationService {
                 rows.size(), sum(rows, IrRow::paid), sum(rows, IrRow::grossTaxable), sum(rows, IrRow::netTaxable), ir, rows);
     }
 
+    // ── CIMR ──
+
+    public Cimr cimr(String period) {
+        String p = PayrollCalcService.period(period).toString();
+        UUID orgId = org();
+        UUID run = validatedRun(orgId, p);
+        List<CimrRow> rows = run == null ? List.of() : jdbc.query("""
+                SELECT p.employee_id, p.employee_name, p.cimr_number, p.cimr_employee, p.cimr_employer, coalesce(ee.base, er.base) AS base,
+                       ee.rate AS employee_rate, er.rate AS employer_rate
+                FROM payslip p
+                LEFT JOIN payslip_line ee ON ee.payslip_id = p.id AND ee.code = 'CIMR_EMPLOYEE'
+                LEFT JOIN payslip_line er ON er.payslip_id = p.id AND er.code = 'CIMR_EMPLOYER'
+                WHERE p.calc_run_id = ? AND (ee.id IS NOT NULL OR er.id IS NOT NULL)
+                ORDER BY p.employee_name
+                """, (rs, i) -> new CimrRow(rs.getString("employee_id"), rs.getString("employee_name"), rs.getString("cimr_number"),
+                rs.getBigDecimal("base"), rs.getBigDecimal("employee_rate"), rs.getBigDecimal("cimr_employee"), rs.getBigDecimal("employer_rate"),
+                rs.getBigDecimal("cimr_employer"), rs.getBigDecimal("cimr_employee").add(rs.getBigDecimal("cimr_employer"))), run);
+        BigDecimal total = sum(rows, CimrRow::total);
+        return new Cimr(state(CIMR, p, find(orgId, CIMR, p), null, run != null, run == null ? null : total), sum(rows, CimrRow::employee),
+                sum(rows, CimrRow::employer), total, rows);
+    }
+
     // ── DTS ──
 
     public Dts dts(int year) {
@@ -585,7 +611,7 @@ public class PayrollDeclarationService {
     // ── Status ──
 
     /**
-     * FILED (the file is sent or the form filed), PAID (with the payment; CNSS and IR only), or TO_PREPARE (undoes
+     * FILED (the file is sent or the form filed; not the CIMR), PAID (with the payment; not the DTS), or TO_PREPARE (undoes
      * both). A month's declaration needs its payroll validated.
      */
     @Transactional
@@ -609,6 +635,7 @@ public class PayrollDeclarationService {
                         """, id);
             }
             case "FILED" -> {
+                if (CIMR.equals(k)) throw new IllegalArgumentException("The CIMR contributions are paid, not filed here");
                 if (!validated) throw new IllegalArgumentException("Validate the payroll of " + p + " first");
                 if (CNSS.equals(k) && !hasLines(ensure(orgId, k, p))) throw new IllegalArgumentException("Prepare the CNSS declaration of " + p + " first");
                 LocalDate on = r.filedOn() == null ? today : r.filedOn();
@@ -635,16 +662,20 @@ public class PayrollDeclarationService {
                 if (CNSS.equals(k) && !"FILED".equals(find(orgId, k, p).status)) {
                     throw new IllegalArgumentException("Mark the CNSS declaration of " + p + " as filed first");
                 }
+                if (CIMR.equals(k) && "SIR".equals(method)) throw new IllegalArgumentException("Simpl-IR does not pay the CIMR");
+                if (CIMR.equals(k) && cimr(p).total().signum() == 0) throw new IllegalArgumentException("No CIMR contribution is due for " + p);
                 BigDecimal principal = r.principal();
                 if (principal == null && IR.equals(k)) {
                     principal = jdbc.queryForObject("SELECT coalesce(sum(p.ir), 0) FROM payslip p WHERE p.calc_run_id = ?", BigDecimal.class,
                             validatedRun(orgId, p));
                 }
+                if (principal == null && CIMR.equals(k)) principal = cimr(p).total();
+                LocalDate filed = CIMR.equals(k) ? null : r.paidOn();
                 jdbc.update("""
                         UPDATE payroll_declaration SET status = 'PAID', filed_on = coalesce(filed_on, ?), filed_by = coalesce(filed_by, ?),
                             paid_on = ?, paid_by = ?, payment_method = ?, payment_reference = ?, receipt_number = ?, principal = ?,
                             penalty = ?, surcharge = ?, note = coalesce(?, note), updated_at = now() WHERE id = ?
-                        """, r.paidOn(), user(), r.paidOn(), user(), method, trim(r.paymentReference()), trim(r.receiptNumber()), principal,
+                        """, filed, filed == null ? null : user(), r.paidOn(), user(), method, trim(r.paymentReference()), trim(r.receiptNumber()), principal,
                         r.penalty(), r.surcharge(), trim(r.note()), id);
             }
             default -> throw new IllegalArgumentException("Status: TO_PREPARE, FILED or PAID");
@@ -653,6 +684,7 @@ public class PayrollDeclarationService {
         return switch (k) {
             case CNSS -> cnss(p).state();
             case IR -> ir(p).state();
+            case CIMR -> cimr(p).state();
             default -> state(DTS, p, row, dtsDue(Integer.parseInt(p)), validated, null);
         };
     }
@@ -663,7 +695,8 @@ public class PayrollDeclarationService {
             case "CNSS", CNSS -> CNSS;
             case "IR", IR -> IR;
             case "DTS", DTS -> DTS;
-            default -> throw new IllegalArgumentException("Declaration: CNSS, IR or DTS");
+            case CIMR -> CIMR;
+            default -> throw new IllegalArgumentException("Declaration: CNSS, IR, CIMR or DTS");
         };
     }
 
@@ -710,7 +743,7 @@ public class PayrollDeclarationService {
         String status = r == null ? "TO_PREPARE" : r.status;
         boolean done = DTS.equals(kind) ? !"TO_PREPARE".equals(status) : "PAID".equals(status);
         // Late only for what Bento has to declare: a month (or a year) with validated payroll.
-        boolean overdue = !done && today().isAfter(due) && validated;
+        boolean overdue = !done && due != null && today().isAfter(due) && validated;
         return new State(kind, period, status, due, overdue, validated, amount, r == null ? null : r.filedOn, r == null ? null : r.paidOn,
                 r == null ? null : r.method, r == null ? null : r.reference, r == null ? null : r.receipt, r == null ? null : r.principal,
                 r == null ? null : r.penalty, r == null ? null : r.surcharge, r == null ? null : r.note, r == null ? null : r.fileGeneratedAt);

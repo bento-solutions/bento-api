@@ -16,7 +16,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
 
-/** HR plan step 5: Declarations (CNSS BDS, monthly IR, annual DTS). Read with PAYROLL_READ, act with PAYROLL_WRITE. */
+/** HR plan step 5: Declarations (CNSS BDS, monthly IR, annual DTS) and the CIMR payment. Read with PAYROLL_READ, act with PAYROLL_WRITE. */
 @RestController
 @RequestMapping("/payroll-declarations")
 @RequiredArgsConstructor
@@ -115,6 +115,14 @@ public class PayrollDeclarationController {
     @PreAuthorize(READ)
     public ResponseEntity<byte[]> irPdf(@PathVariable String period) {
         return download(pdfs.ir(period), MediaType.APPLICATION_PDF);
+    }
+
+    // ── CIMR ──
+
+    @GetMapping("/cimr/{period}")
+    @PreAuthorize(READ)
+    public Cimr cimr(@PathVariable String period) {
+        return declarations.cimr(period);
     }
 
     // ── DTS ──

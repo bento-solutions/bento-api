@@ -237,8 +237,8 @@ final class PayrollExportTexts {
             sheet.months | Months | Mois | الأشهر
             sheet.payments | Ledger payments | Paiements au grand livre | الأداءات في دفتر الأستاذ
             title.contributions | Contributions and income tax: | Cotisations et IR : | الاشتراكات والضريبة:
-            title.paidSource | Paid: the payments recorded on the CNSS and IR declarations in Bento. One CNSS payment covers CNSS, AMO, family allowances and the training tax. | Payé : les paiements enregistrés sur les déclarations CNSS et IR dans Bento. Un paiement CNSS couvre la CNSS, l'AMO, les prestations familiales et la taxe de formation. | المؤدى: الأداءات المسجلة على تصريحات الضمان الاجتماعي والضريبة في Bento. أداء واحد للصندوق يشمل الضمان الاجتماعي والتأمين الصحي والتعويضات العائلية ورسم التكوين.
-            title.unknownSource | Payment not known: no payment record exists (CIMR), or the amount entered on the declaration does not cover it in full. | Paiement non connu : aucun paiement ne peut être enregistré (CIMR), ou le montant saisi sur la déclaration ne couvre pas tout. | أداء غير معروف: لا يوجد سجل للأداء (CIMR)، أو أن المبلغ المدخل على التصريح لا يغطي الكل.
+            title.paidSource | Paid: the CNSS, IR and CIMR payments recorded on the Declarations screen in Bento. One CNSS payment covers CNSS, AMO, family allowances and the training tax. | Payé : les paiements CNSS, IR et CIMR enregistrés dans l'écran Déclarations de Bento. Un paiement CNSS couvre la CNSS, l'AMO, les prestations familiales et la taxe de formation. | المؤدى: أداءات الضمان الاجتماعي والضريبة وCIMR المسجلة في شاشة التصريحات في Bento. أداء واحد للصندوق يشمل الضمان الاجتماعي والتأمين الصحي والتعويضات العائلية ورسم التكوين.
+            title.unknownSource | Payment not known: the amount entered with the payment is missing or does not cover the whole amount due. | Paiement non connu : le montant saisi avec le paiement manque ou ne couvre pas tout le montant dû. | أداء غير معروف: المبلغ المدخل مع الأداء ناقص أو لا يغطي كل المستحق.
             title.draftSource | Provisional: months still in draft, nothing is due until they are validated. | Provisoire : mois encore en brouillon, rien n'est dû avant leur validation. | مؤقت: أشهر ما زالت مسودة، لا شيء مستحق قبل المصادقة عليها.
             title.paymentsSource | Payments posted on these accounts, up to the month after the period. Bento does not know which month each one settles. | Paiements passés sur ces comptes, jusqu'au mois qui suit la période. Bento ne sait pas quel mois chacun règle. | الأداءات المسجلة على هذه الحسابات إلى غاية الشهر الموالي للفترة. لا يعرف Bento الشهر الذي يخصه كل أداء.
             item.CNSS | CNSS | CNSS | الضمان الاجتماعي (CNSS)
@@ -281,15 +281,15 @@ final class PayrollExportTexts {
             pay.PAID | Paid | Payé | مؤدى
             pay.UNPAID | Not paid | Non payé | غير مؤدى
             pay.FILED | Filed, not paid | Déposé, non payé | مودع، غير مؤدى
-            pay.PARTIAL | Paid in part, not split by contribution | Payé en partie, sans répartition par cotisation | مؤدى جزئيًا، بدون توزيع حسب الاشتراك
+            pay.PARTIAL | Paid in part, amounts in the Declarations sheet | Payé en partie, montants dans la feuille Déclarations | مؤدى جزئيًا، المبالغ في ورقة التصريحات
             pay.NO_AMOUNT | Paid, amount not entered | Payé, montant non saisi | مؤدى، المبلغ غير مدخل
-            pay.NO_RECORD | Bento keeps no payment record | Bento ne garde pas ce paiement | لا يحتفظ Bento بسجل لهذا الأداء
             pay.NOT_VALIDATED | Month not validated | Mois non validé | الشهر غير مصادق عليه
             paidOn | Paid on | Payé le | تاريخ الأداء
             dueDate | Deadline | Échéance | آخر أجل
             declaration | Declaration | Déclaration | التصريح
             declaration.CNSS | CNSS | CNSS | الضمان الاجتماعي
             declaration.IR | Income tax (IR) | IR | الضريبة على الدخل
+            declaration.CIMR | CIMR | CIMR | CIMR
             covers | Covers | Couvre | يشمل
             declarationStatus | Status | Statut | الحالة
             declared.TO_PREPARE | To prepare | À préparer | للإعداد

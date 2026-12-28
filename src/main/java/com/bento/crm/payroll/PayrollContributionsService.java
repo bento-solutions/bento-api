@@ -30,7 +30,7 @@ import java.util.stream.Collectors;
 /**
  * The social contributions and income tax of a month or a year in Excel: what is due per employee, month and contribution
  * with the employee's and the employer's share, and what was paid as far as Bento records it. Due comes from the validated
- * months; a draft month is only provisional. Paid comes from the CNSS and IR declarations; nothing is guessed.
+ * months; a draft month is only provisional. Paid comes from the payments recorded on the Declarations screen; nothing is guessed.
  */
 @Service
 @RequiredArgsConstructor
@@ -40,12 +40,12 @@ public class PayrollContributionsService {
     private static final String IR = "IR";
     private static final String CIMR = "CIMR";
 
-    /** A contribution: what the user ticks to get it, its payslip lines, and the declaration that pays it (null: none in Bento). */
+    /** A contribution: what the user ticks to get it, its payslip lines, and the declaration that pays it. */
     enum Item {
         CNSS("CNSS", "CNSS_EMPLOYEE", "CNSS_EMPLOYER", PayrollContributionsService.CNSS),
         AMO("AMO", "AMO_EMPLOYEE", "AMO_EMPLOYER", PayrollContributionsService.CNSS),
         AMO_SOLIDARITY("AMO", null, "AMO_SOLIDARITY", PayrollContributionsService.CNSS),
-        CIMR("CIMR", "CIMR_EMPLOYEE", "CIMR_EMPLOYER", null),
+        CIMR("CIMR", "CIMR_EMPLOYEE", "CIMR_EMPLOYER", PayrollContributionsService.CIMR),
         IR("IR", "IR", null, PayrollContributionsService.IR),
         FAMILY_ALLOWANCE("FAMILY_ALLOWANCE", null, "FAMILY_ALLOWANCE", PayrollContributionsService.CNSS),
         TRAINING_TAX("TRAINING_TAX", null, "TRAINING_TAX", PayrollContributionsService.CNSS);
@@ -64,7 +64,7 @@ public class PayrollContributionsService {
     }
 
     /** What is known of the payment of a contribution for a month. */
-    enum Pay { PAID, UNPAID, FILED, PARTIAL, NO_AMOUNT, NO_RECORD, NOT_VALIDATED }
+    enum Pay { PAID, UNPAID, FILED, PARTIAL, NO_AMOUNT, NOT_VALIDATED }
 
     private final JdbcTemplate jdbc;
     private final PayrollCalcService calcs;
@@ -79,18 +79,17 @@ public class PayrollContributionsService {
 
     /** A month of the period. status: VALIDATED, DRAFT, TYPED (totals of the payroll provider, no payslips) or NONE. */
     private record Month(YearMonth month, String status, PayrollDtos.CalcRun run, PayrollDtos.Run typed, DeclarationDtos.State cnss,
-                         DeclarationDtos.State ir, BigDecimal ceiling) {
+                         DeclarationDtos.State ir, DeclarationDtos.State cimr, BigDecimal ceiling) {
 
         boolean calculated() { return run != null; }
 
         DeclarationDtos.State declaration(String kind) {
-            return kind == null ? null : kind.equals(IR) ? ir : cnss;
+            return kind.equals(IR) ? ir : kind.equals(CIMR) ? cimr : cnss;
         }
 
         Pay pay(Item item) {
             if (!"VALIDATED".equals(status)) return Pay.NOT_VALIDATED;
             DeclarationDtos.State d = declaration(item.declaration);
-            if (d == null) return Pay.NO_RECORD;
             if (!"PAID".equals(d.status())) return "FILED".equals(d.status()) ? Pay.FILED : Pay.UNPAID;
             if (d.principal() == null) return Pay.NO_AMOUNT;
             // Less than the declaration's total: which contribution it leaves unpaid is not recorded.
@@ -116,7 +115,7 @@ public class PayrollContributionsService {
 
         BigDecimal remaining() { return pay == Pay.PAID ? BigDecimal.ZERO : unpaid() ? amount : null; }
 
-        BigDecimal unknown() { return pay == Pay.NO_RECORD || pay == Pay.PARTIAL || pay == Pay.NO_AMOUNT ? amount : null; }
+        BigDecimal unknown() { return pay == Pay.PARTIAL || pay == Pay.NO_AMOUNT ? amount : null; }
 
         private boolean unpaid() { return pay == Pay.UNPAID || pay == Pay.FILED; }
     }
@@ -189,7 +188,8 @@ public class PayrollContributionsService {
             PayrollDtos.Run totals = validated ? null : typed.get(p);
             String status = run != null ? run.status() : totals != null ? "TYPED" : "NONE";
             DeclarationDtos.Month d = declared.get(p);
-            out.add(new Month(ym, status, run, totals, d == null ? null : d.cnss(), d == null ? null : d.ir(), ceilings.get(p)));
+            out.add(new Month(ym, status, run, totals, d == null ? null : d.cnss(), d == null ? null : d.ir(), d == null ? null : d.cimr(),
+                    ceilings.get(p)));
         }
         return out;
     }
@@ -423,21 +423,24 @@ public class PayrollContributionsService {
         return Col.money(band, header, l -> l.item() == Item.IR ? of.apply(l.slip()) : null);
     }
 
-    /** The CNSS and IR declarations of the months, as the Declarations screen has them. */
+    /** The CNSS and IR declarations and the CIMR payment of the months, as the Declarations screen has them. */
     private void declarationSheet(PayrollXlsx x, PayrollExportTexts w, List<String> titles, List<Month> months, List<Item> items) {
         record Row(Month month, String kind, DeclarationDtos.State state) {}
-        List<String> kinds = items.stream().map(i -> i.declaration).filter(Objects::nonNull).distinct().toList();
+        List<String> kinds = items.stream().map(i -> i.declaration).distinct().toList();
         if (kinds.isEmpty()) return;
         List<Row> rows = months.stream().filter(m -> "VALIDATED".equals(m.status()))
-                .flatMap(m -> kinds.stream().map(k -> new Row(m, k, m.declaration(k)))).toList();
+                .flatMap(m -> kinds.stream().map(k -> new Row(m, k, m.declaration(k))))
+                // A month without anyone affiliated has no CIMR to pay.
+                .filter(r -> !r.kind().equals(CIMR) || r.state().amount() != null && r.state().amount().signum() > 0).toList();
         List<Col<Row>> c = new ArrayList<>();
         c.add(Col.of(null, w.t("month"), Kind.MONTH, r -> r.month().month().atDay(1)));
         c.add(PayrollExcelService.text(w, "declaration", r -> w.t("declaration." + r.kind())));
         c.add(PayrollExcelService.text(w, "covers", r -> Arrays.stream(Item.values()).filter(i -> r.kind().equals(i.declaration))
                 .map(i -> w.t("item." + i)).collect(Collectors.joining(", "))));
-        c.add(PayrollExcelService.text(w, "declarationStatus", r -> w.t("declared." + r.state().status())));
+        c.add(PayrollExcelService.text(w, "declarationStatus", r -> w.t(r.kind().equals(CIMR) && !"PAID".equals(r.state().status()) ? "pay.UNPAID"
+                : "declared." + r.state().status())));
         c.add(Col.of(null, w.t("dueDate"), Kind.DATE, r -> r.state().dueDate()));
-        c.add(PayrollExcelService.text(w, "overdue", r -> w.yesNo(r.state().overdue())));
+        c.add(PayrollExcelService.text(w, "overdue", r -> r.state().dueDate() == null ? null : w.yesNo(r.state().overdue())));
         c.add(Col.money(null, w.t("declarationDue"), r -> r.state().amount()));
         c.add(Col.money(null, w.t("principal"), r -> r.state().principal()));
         c.add(Col.money(null, w.t("difference"), r -> r.state().amount() == null || "PAID".equals(r.state().status()) && r.state().principal() == null

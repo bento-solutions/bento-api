@@ -212,6 +212,12 @@ class PayrollDeclarationFlowTest extends IntegrationTestBase {
                 """, 200);
         assertThat(st.get("principal").decimalValue()).isEqualByComparingTo(ir.get("ir").decimalValue()); // the IR withheld by default
 
+        // Nobody is affiliated to the CIMR: there is nothing to pay.
+        JsonNode cimr = json(get("/payroll-declarations/cimr/2026-12"), admin, null, 200);
+        assertThat(cimr.get("rows")).isEmpty();
+        assertThat(cimr.get("state").get("amount").decimalValue()).isEqualByComparingTo("0");
+        json(put("/payroll-declarations/cimr/2026-12/status"), admin, "{\"status\": \"PAID\", \"paidOn\": \"2026-12-16\"}", 400);
+
         // The year's calendar.
         JsonNode year = json(get("/payroll-declarations?year=2026"), admin, null, 200);
         JsonNode dec = year.get("months").get(11);
