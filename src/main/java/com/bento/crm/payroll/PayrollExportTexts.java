@@ -229,6 +229,94 @@ final class PayrollExportTexts {
             obtainedYear | Year obtained | Année d'obtention | سنة الحصول
             comment | Comment | Commentaire | تعليق
             proof | Proof | Justificatif | الإثبات
+            sheet.due | Due and paid | Dû et payé | المستحق والمؤدى
+            sheet.summary | Summary | Récapitulatif | الملخص
+            sheet.byEmployee | By employee | Par salarié | حسب الموظف
+            sheet.detail | Detail | Détail | التفاصيل
+            sheet.declarations | Declarations | Déclarations | التصريحات
+            sheet.months | Months | Mois | الأشهر
+            sheet.payments | Ledger payments | Paiements au grand livre | الأداءات في دفتر الأستاذ
+            title.contributions | Contributions and income tax: | Cotisations et IR : | الاشتراكات والضريبة:
+            title.paidSource | Paid: the payments recorded on the CNSS and IR declarations in Bento. One CNSS payment covers CNSS, AMO, family allowances and the training tax. | Payé : les paiements enregistrés sur les déclarations CNSS et IR dans Bento. Un paiement CNSS couvre la CNSS, l'AMO, les prestations familiales et la taxe de formation. | المؤدى: الأداءات المسجلة على تصريحات الضمان الاجتماعي والضريبة في Bento. أداء واحد للصندوق يشمل الضمان الاجتماعي والتأمين الصحي والتعويضات العائلية ورسم التكوين.
+            title.unknownSource | Payment not known: no payment record exists (CIMR), or the amount entered on the declaration does not cover it in full. | Paiement non connu : aucun paiement ne peut être enregistré (CIMR), ou le montant saisi sur la déclaration ne couvre pas tout. | أداء غير معروف: لا يوجد سجل للأداء (CIMR)، أو أن المبلغ المدخل على التصريح لا يغطي الكل.
+            title.draftSource | Provisional: months still in draft, nothing is due until they are validated. | Provisoire : mois encore en brouillon, rien n'est dû avant leur validation. | مؤقت: أشهر ما زالت مسودة، لا شيء مستحق قبل المصادقة عليها.
+            title.paymentsSource | Payments posted on these accounts, up to the month after the period. Bento does not know which month each one settles. | Paiements passés sur ces comptes, jusqu'au mois qui suit la période. Bento ne sait pas quel mois chacun règle. | الأداءات المسجلة على هذه الحسابات إلى غاية الشهر الموالي للفترة. لا يعرف Bento الشهر الذي يخصه كل أداء.
+            item.CNSS | CNSS | CNSS | الضمان الاجتماعي (CNSS)
+            item.AMO | AMO | AMO | التأمين الصحي (AMO)
+            item.AMO_SOLIDARITY | AMO, solidarity | AMO, solidarité | التأمين الصحي (AMO)، التضامن
+            item.CIMR | CIMR | CIMR | CIMR
+            item.IR | Income tax (IR) | IR | الضريبة على الدخل (IR)
+            item.FAMILY_ALLOWANCE | Family allowances | Prestations familiales | التعويضات العائلية
+            item.TRAINING_TAX | Professional training tax | Taxe de formation professionnelle | رسم التكوين المهني
+            band.month | Month | Mois | الشهر
+            band.bases | Bases | Bases | الأسس
+            band.employeePart | Employee share | Part salariale | حصة الأجير
+            band.employerPart | Employer share | Part patronale | حصة المشغل
+            band.payment | Due and paid | Dû et payé | المستحق والمؤدى
+            band.period | Whole period | Toute la période | الفترة كاملة
+            band.byMonth | Total by month | Total par mois | المجموع حسب الشهر
+            band.typed | Totals typed in (no detail by employee) | Totaux saisis (sans détail par salarié) | مجاميع مدخلة (بدون تفصيل حسب الموظف)
+            month | Month | Mois | الشهر
+            monthStatus | Payroll | Paie | الأجور
+            monthStatus.VALIDATED | Validated | Validée | مصادق عليها
+            monthStatus.DRAFT | Draft | Brouillon | مسودة
+            monthStatus.TYPED | Totals typed in | Totaux saisis | مجاميع مدخلة
+            monthStatus.NONE | No payroll | Pas de paie | لا توجد أجور
+            contribution | Contribution | Cotisation | الاشتراك
+            contributionBase | Contribution base | Base de cotisation | أساس الاشتراك
+            ceiling | Monthly ceiling | Plafond mensuel | السقف الشهري
+            ceilingApplied | Ceiling applied | Plafond appliqué | تطبيق السقف
+            erAmount | Employer amount | Montant patronal | مبلغ المشغل
+            eeAmount | Employee amount | Montant salarial | مبلغ الأجير
+            bothAmount | Total | Total | المجموع
+            marginalRate | Rate of the tax bracket | Taux de la tranche d'IR | نسبة شريحة الضريبة
+            spouseNow | Spouse (family records today) | Conjoint(e) (famille enregistrée à ce jour) | الزوج(ة) (سجلات الأسرة حاليًا)
+            childrenNow | Children (family records today) | Enfants (famille enregistrée à ce jour) | الأبناء (سجلات الأسرة حاليًا)
+            due | Due | Dû | المستحق
+            provisional | Provisional (draft month) | Provisoire (mois en brouillon) | مؤقت (شهر مسودة)
+            duePaid | Paid | Payé | المؤدى
+            remaining | Remaining | Reste à payer | الباقي
+            unknown | Payment not known | Paiement non connu | أداء غير معروف
+            payStatus | Payment | Paiement | الأداء
+            pay.PAID | Paid | Payé | مؤدى
+            pay.UNPAID | Not paid | Non payé | غير مؤدى
+            pay.FILED | Filed, not paid | Déposé, non payé | مودع، غير مؤدى
+            pay.PARTIAL | Paid in part, not split by contribution | Payé en partie, sans répartition par cotisation | مؤدى جزئيًا، بدون توزيع حسب الاشتراك
+            pay.NO_AMOUNT | Paid, amount not entered | Payé, montant non saisi | مؤدى، المبلغ غير مدخل
+            pay.NO_RECORD | Bento keeps no payment record | Bento ne garde pas ce paiement | لا يحتفظ Bento بسجل لهذا الأداء
+            pay.NOT_VALIDATED | Month not validated | Mois non validé | الشهر غير مصادق عليه
+            paidOn | Paid on | Payé le | تاريخ الأداء
+            dueDate | Deadline | Échéance | آخر أجل
+            declaration | Declaration | Déclaration | التصريح
+            declaration.CNSS | CNSS | CNSS | الضمان الاجتماعي
+            declaration.IR | Income tax (IR) | IR | الضريبة على الدخل
+            covers | Covers | Couvre | يشمل
+            declarationStatus | Status | Statut | الحالة
+            declared.TO_PREPARE | To prepare | À préparer | للإعداد
+            declared.FILED | Filed | Déposée | مودع
+            declared.PAID | Paid | Payée | مؤدى
+            overdue | Overdue | En retard | متأخر
+            declarationDue | Due for the whole declaration | Dû pour toute la déclaration | المستحق عن التصريح كاملًا
+            principal | Amount paid (principal) | Montant payé (principal) | المبلغ المؤدى (الأصل)
+            difference | Due less paid | Dû moins payé | المستحق ناقص المؤدى
+            penalty | Penalty | Pénalité | الغرامة
+            surcharge | Late surcharge | Majoration de retard | زيادة التأخير
+            filedOn | Filed on | Déposée le | تاريخ الإيداع
+            method | Payment method | Mode de paiement | طريقة الأداء
+            method.ES | Cash | Espèces | نقدًا
+            method.CH | Cheque | Chèque | شيك
+            method.SIR | Simpl-IR | Simpl-IR | Simpl-IR
+            reference | Reference | Référence | المرجع
+            receipt | Receipt number | N° de quittance | رقم الوصل
+            headcount | Employees | Salariés | عدد الموظفين
+            typedEmployee | Employee contributions (CNSS, AMO, CIMR together) | Cotisations salariales (CNSS, AMO, CIMR ensemble) | اشتراكات الأجراء (مجتمعة)
+            typedEmployer | Employer contributions (together) | Charges patronales (ensemble) | تحملات المشغل (مجتمعة)
+            typedTax | Income tax | IR | الضريبة على الدخل
+            date | Date | Date | التاريخ
+            account | Account | Compte | الحساب
+            accountName | Account name | Intitulé du compte | اسم الحساب
+            settles | Contributions on this account | Cotisations de ce compte | اشتراكات هذا الحساب
+            description | Description | Libellé | الوصف
             """;
 
     private static final Map<String, String[]> WORDS = new HashMap<>();

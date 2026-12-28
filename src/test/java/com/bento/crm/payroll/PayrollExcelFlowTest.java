@@ -57,7 +57,11 @@ class PayrollExcelFlowTest extends IntegrationTestBase {
     }
 
     private void testParameters() {
-        LocalDate from = MONTH.atDay(1), to = MONTH.atEndOfMonth();
+        testParameters(MONTH);
+    }
+
+    private void testParameters(YearMonth month) {
+        LocalDate from = month.atDay(1), to = month.atEndOfMonth();
         EngineFixtures.candidateValues().forEach((code, value) -> jdbc.update("""
                 INSERT INTO payroll_parameter (code, value, unit, effective_from, effective_to, source_ref, status)
                 VALUES (?, ?, 'RATE', ?, ?, 'TEST', 'CONVENTION')
@@ -111,6 +115,30 @@ class PayrollExcelFlowTest extends IntegrationTestBase {
         }
         assertThat(headers).as("headers of " + s.getSheetName()).isNotNull();
         return out;
+    }
+
+    /** Same, for a sheet that repeats its headers under several groups: "group / header". The first row under the headers starts the data. */
+    private static List<Map<String, Cell>> grouped(Sheet s, String first) {
+        for (int n = 1; n <= s.getLastRowNum(); n++) {
+            Row heads = s.getRow(n);
+            if (heads == null || heads.getCell(0) == null || !first.equals(heads.getCell(0).toString())) continue;
+            List<String> keys = new ArrayList<>();
+            String group = "";
+            for (Cell c : heads) {
+                Cell band = s.getRow(n - 1) == null ? null : s.getRow(n - 1).getCell(c.getColumnIndex());
+                if (band != null) group = band.getStringCellValue();
+                keys.add(group.isEmpty() ? c.getStringCellValue() : group + " / " + c.getStringCellValue());
+            }
+            assertThat(keys).as("each header once per group").doesNotHaveDuplicates();
+            List<Map<String, Cell>> out = new ArrayList<>();
+            for (int d = n + 1; d <= s.getLastRowNum(); d++) {
+                Map<String, Cell> row = new LinkedHashMap<>();
+                for (int i = 0; i < keys.size(); i++) row.put(keys.get(i), s.getRow(d).getCell(i));
+                out.add(row);
+            }
+            return out;
+        }
+        throw new AssertionError("No headers in " + s.getSheetName());
     }
 
     private static Map<String, Cell> row(List<Map<String, Cell>> rows, String header, String value) {
@@ -363,6 +391,206 @@ class PayrollExcelFlowTest extends IntegrationTestBase {
         Set<String> scopes = Set.of("payroll:read", "payroll:write");
         assertThat(ApiTokenPaths.allows("POST", "/employees/export.xlsx", scopes)).isFalse();
         assertThat(ApiTokenPaths.allows("GET", "/payroll-calcs/" + id + "/export.xlsx", scopes)).isFalse();
+    }
+
+    // ── Contributions and income tax ──
+
+    private static final String CONTRIBUTIONS = "/payroll-declarations/contributions.xlsx";
+    /** The other calculated month and the typed one, in the same year as MONTH. */
+    private static final YearMonth DRAFT = MONTH.getMonthValue() == 1 ? MONTH.plusMonths(1) : MONTH.minusMonths(1);
+    private static final YearMonth TYPED = MONTH.getMonthValue() <= 6 ? MONTH.plusMonths(3) : MONTH.minusMonths(3);
+
+    private static List<Map<String, Cell>> of(List<Map<String, Cell>> rows, YearMonth month) {
+        return rows.stream().filter(r -> r.get("Month") != null && r.get("Month").getCellType() == CellType.NUMERIC
+                && day(r, "Month").equals(month.atDay(1))).toList();
+    }
+
+    private static Map<String, Cell> due(XSSFWorkbook wb, YearMonth month, String contribution) {
+        return row(of(rows(wb.getSheet("Due and paid"), "Month"), month), "Contribution", contribution);
+    }
+
+    @Test
+    void theContributionsOfTheYearAreThePayrollsAndTheDeclarations() throws Exception {
+        Staff s = staff();
+        testParameters(DRAFT);
+        json(put("/payroll-settings/parameters/TRANSPORT_EXEMPT_CAP_MONTH"), s.token(),
+                "{\"value\": 750, \"effectiveFrom\": \"" + DRAFT.atDay(1) + "\", \"reason\": \"Test\"}", 200);
+        String id = json(post("/payroll-calcs"), s.token(), "{\"period\": \"" + MONTH + "\"}", 201).get("id").asText();
+        json(post("/payroll-calcs/" + id + "/validate"), s.token(), null, 200);
+        json(post("/payroll-calcs"), s.token(), "{\"period\": \"" + DRAFT + "\"}", 201);
+        json(post("/payroll-runs"), s.token(), """
+                {"period": "%s", "grossSalaries": 20000, "employeeSocial": 1100, "incomeTax": 900, "employerSocial": 3300}
+                """.formatted(TYPED), 201);
+        JsonNode run = json(get("/payroll-calcs/" + id), s.token(), null, 200);
+        String year = CONTRIBUTIONS + "?lang=en&period=" + MONTH.getYear();
+
+        XSSFWorkbook wb = xlsx(get(year + "&family=true"), s.token(), null, "contributions-year.xlsx");
+        List<Map<String, Cell>> detail = rows(wb.getSheet("Detail"), "Name");
+        boolean omar = DRAFT.isBefore(MONTH);
+        // Karim has six contributions and the solidarity one, the others no CIMR; Omar left just before MONTH; and the totals.
+        assertThat(detail).hasSize(2 * (7 + 6) + (omar ? 6 : 0) + 1);
+        List<Map<String, Cell>> month = of(detail, MONTH);
+        assertThat(sum(month, "Employee amount")).as("as on the payroll month")
+                .isEqualByComparingTo(run.get("employeeSocial").decimalValue().add(run.get("incomeTax").decimalValue()));
+        assertThat(sum(month, "Employer amount")).isEqualByComparingTo(run.get("employerSocial").decimalValue());
+        for (JsonNode slip : run.get("payslips")) {
+            List<Map<String, Cell>> mine = month.stream().filter(r -> slip.get("employeeName").asText().equals(text(r, "Name"))).toList();
+            Map<String, Cell> cnss = row(mine, "Contribution", "CNSS");
+            assertThat(number(cnss, "Employee amount")).isEqualByComparingTo(slip.get("cnssEmployee").decimalValue());
+            assertThat(number(cnss, "Contribution base")).as("above the ceiling").isEqualByComparingTo(number(cnss, "Monthly ceiling"));
+            assertThat(text(cnss, "Ceiling applied")).isEqualTo("Yes");
+            Map<String, Cell> amo = row(mine, "Contribution", "AMO");
+            assertThat(number(amo, "Contribution base")).isEqualByComparingTo(slip.get("grossCnss").decimalValue());
+            assertThat(number(amo, "Employer amount").add(number(row(mine, "Contribution", "AMO, solidarity"), "Employer amount")))
+                    .isEqualByComparingTo(slip.get("amoEmployer").decimalValue());
+            Map<String, Cell> ir = row(mine, "Contribution", "Income tax (IR)");
+            assertThat(number(ir, "Net taxable")).isEqualByComparingTo(slip.get("netTaxable").decimalValue());
+            assertThat(number(ir, "Income tax before the family deduction").subtract(number(ir, "Family deduction")))
+                    .isEqualByComparingTo(number(ir, "Income tax due")).isEqualByComparingTo(slip.get("ir").decimalValue());
+            assertThat(amo.get("Net taxable")).as("the tax columns are the tax's only").isNull();
+        }
+        Map<String, Cell> karim = row(person(month, "Karim Alaoui"), "Contribution", "CIMR");
+        assertThat(text(karim, "CIMR number")).isEqualTo("C-77");
+        assertThat(karim.get("Employer rate").getNumericCellValue()).isEqualTo(0.078);
+        assertThat(karim.get("Employer rate").getCellStyle().getDataFormatString()).isEqualTo("0.00%");
+
+        // Nothing paid yet: due as the declarations screen has it, the draft month only provisional.
+        String cnssPath = "/payroll-declarations/cnss/" + MONTH, irPath = "/payroll-declarations/ir/" + MONTH;
+        BigDecimal cnssDue = json(get(cnssPath), s.token(), null, 200).get("state").get("amount").decimalValue();
+        BigDecimal irDue = json(get(irPath), s.token(), null, 200).get("state").get("amount").decimalValue();
+        List<Map<String, Cell>> declared = rows(wb.getSheet("Declarations"), "Month");
+        assertThat(declared).as("the validated month only, and the totals").hasSize(3);
+        assertThat(number(row(declared, "Declaration", "CNSS"), "Due for the whole declaration")).isEqualByComparingTo(cnssDue);
+        assertThat(number(row(declared, "Declaration", "Income tax (IR)"), "Due less paid")).isEqualByComparingTo(irDue);
+        BigDecimal slip = BigDecimal.ZERO;
+        for (String c : List.of("CNSS", "AMO", "AMO, solidarity", "Family allowances", "Professional training tax")) {
+            slip = slip.add(number(due(wb, MONTH, c), "Due"));
+            assertThat(number(due(wb, MONTH, c), "Paid")).isEqualByComparingTo("0");
+            assertThat(number(due(wb, MONTH, c), "Remaining")).isEqualByComparingTo(number(due(wb, MONTH, c), "Due"));
+        }
+        assertThat(slip).as("the contributions of the CNSS declaration").isEqualByComparingTo(cnssDue);
+        assertThat(number(due(wb, MONTH, "Income tax (IR)"), "Due")).isEqualByComparingTo(irDue);
+        Map<String, Cell> cimr = due(wb, MONTH, "CIMR");
+        assertThat(cimr.get("Paid")).as("no payment record: nothing is claimed").isNull();
+        assertThat(cimr.get("Remaining")).isNull();
+        assertThat(number(cimr, "Payment not known")).isEqualByComparingTo(number(cimr, "Due"));
+        Map<String, Cell> draft = due(wb, DRAFT, "AMO");
+        assertThat(text(draft, "Payroll")).isEqualTo("Draft");
+        assertThat(draft.get("Due")).isNull();
+        assertThat(number(draft, "Provisional (draft month)")).isPositive();
+
+        // The other months: no payroll, not zeros; the typed one only has its totals.
+        List<Map<String, Cell>> months = rows(wb.getSheet("Months"), "Month");
+        assertThat(months).hasSize(12);
+        assertThat(months.stream().filter(r -> "No payroll".equals(text(r, "Payroll")))).hasSize(9)
+                .allMatch(r -> r.get("Employees") == null && r.get("Income tax") == null);
+        Map<String, Cell> typed = row(months, "Payroll", "Totals typed in");
+        assertThat(day(typed, "Month")).isEqualTo(TYPED.atDay(1));
+        assertThat(number(typed, "Income tax")).isEqualByComparingTo("900");
+        assertThat(of(rows(wb.getSheet("Due and paid"), "Month"), TYPED)).singleElement().satisfies(r -> {
+            assertThat(text(r, "Payroll")).isEqualTo("Totals typed in");
+            assertThat(r.get("Due")).isNull();
+        });
+
+        // The months side by side, and the employees: the same totals.
+        List<Map<String, Cell>> summary = grouped(wb.getSheet("Summary"), "Contribution");
+        assertThat(summary).hasSize(8);
+        BigDecimal all = number(detail.get(detail.size() - 1), "Total");
+        String current = MONTH.getMonth().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.ENGLISH) + " " + MONTH.getYear();
+        assertThat(number(summary.get(7), "Whole period / Total")).isEqualByComparingTo(all);
+        assertThat(number(summary.get(7), current + " / Total")).isEqualByComparingTo(sum(month, "Total"));
+        assertThat(summary.get(0).keySet().stream().filter(k -> k.endsWith("No payroll / Total"))).hasSize(9)
+                .allMatch(k -> "No payroll".equals(text(summary.get(0), k)));
+        List<Map<String, Cell>> people = grouped(wb.getSheet("By employee"), "Name");
+        assertThat(people).hasSize(omar ? 4 : 3);
+        Map<String, Cell> everyone = people.get(people.size() - 1);
+        assertThat(number(everyone, "Whole period / Total")).isEqualByComparingTo(all);
+        assertThat(number(everyone, "Total by month / " + current)).isEqualByComparingTo(sum(month, "Total"));
+        assertThat(number(everyone, "Due and paid / Due").add(number(everyone, "Due and paid / Provisional (draft month)"))).isEqualByComparingTo(all);
+        assertThat(rows(wb.getSheet("Family"), "Employee")).as("asked for, nobody recorded").isEmpty();
+
+        // The CNSS slip paid in full, the income tax in part, and a transfer to the CIMR in the ledger.
+        String today = HrLeaveService.today().toString();
+        // Filed: the file itself needs the CNSS's own préétabli, PayrollDeclarationFlowTest covers it.
+        jdbc.update("""
+                INSERT INTO payroll_declaration (organization_id, kind, period, status, filed_on) VALUES (?, 'CNSS_BDS', ?, 'FILED', ?)
+                ON CONFLICT (organization_id, kind, period) DO UPDATE SET status = 'FILED', filed_on = excluded.filed_on
+                """, orgIdOf(s.token()), MONTH.toString(), HrLeaveService.today());
+        json(put(cnssPath + "/status"), s.token(), "{\"status\": \"PAID\", \"paidOn\": \"%s\", \"principal\": %s, \"paymentReference\": \"D-42\"}"
+                .formatted(today, cnssDue), 200);
+        json(put(irPath + "/status"), s.token(), "{\"status\": \"PAID\", \"paidOn\": \"%s\", \"paymentMethod\": \"SIR\", \"principal\": %s}"
+                .formatted(today, irDue.subtract(BigDecimal.ONE)), 200);
+        Map<String, String> ids = new LinkedHashMap<>();
+        json(get("/ledger/accounts"), s.token(), null, 200).forEach(a -> ids.put(a.get("code").asText(), a.get("id").asText()));
+        json(post("/ledger/entries"), s.token(), """
+                {"entryDate": "%s", "description": "Virement CIMR", "lines": [{"accountId": "%s", "debit": 1200}, {"accountId": "%s", "credit": 1200}]}
+                """.formatted(today, ids.get("4443"), ids.get("5161")), 201);
+        XSSFWorkbook paid = xlsx(get(CONTRIBUTIONS + "?lang=en&period=" + MONTH), s.token(), null, "contributions-paid.xlsx");
+        assertThat(paid.getSheet("Family")).as("not asked for").isNull();
+        assertThat(text(due(paid, MONTH, "AMO"), "Payment")).isEqualTo("Paid");
+        assertThat(number(due(paid, MONTH, "AMO"), "Paid")).isEqualByComparingTo(number(due(paid, MONTH, "AMO"), "Due"));
+        assertThat(number(due(paid, MONTH, "AMO"), "Remaining")).isEqualByComparingTo("0");
+        assertThat(day(due(paid, MONTH, "AMO"), "Paid on")).isEqualTo(HrLeaveService.today());
+        assertThat(due(paid, MONTH, "Income tax (IR)").get("Paid")).as("a part payment is not split by employee or contribution").isNull();
+        assertThat(number(row(rows(paid.getSheet("Declarations"), "Month"), "Declaration", "Income tax (IR)"), "Due less paid")).isEqualByComparingTo("1");
+        assertThat(text(row(rows(paid.getSheet("Declarations"), "Month"), "Declaration", "CNSS"), "Reference")).isEqualTo("D-42");
+        List<Map<String, Cell>> payments = rows(paid.getSheet("Ledger payments"), "Date");
+        assertThat(payments).hasSize(2);
+        assertThat(text(payments.get(0), "Contributions on this account")).isEqualTo("CIMR");
+        assertThat(number(payments.get(0), "Amount")).isEqualByComparingTo("1200");
+
+        // Paid without an amount: said so, nothing guessed.
+        jdbc.update("UPDATE payroll_declaration SET principal = NULL WHERE kind = 'CNSS_BDS' AND organization_id = ?", orgIdOf(s.token()));
+        assertThat(text(due(xlsx(get(CONTRIBUTIONS + "?lang=en&period=" + MONTH), s.token(), null, "contributions-x.xlsx"), MONTH, "CNSS"), "Payment"))
+                .isEqualTo("Paid, amount not entered");
+    }
+
+    private static List<Map<String, Cell>> person(List<Map<String, Cell>> rows, String name) {
+        return rows.stream().filter(r -> name.equals(text(r, "Name"))).toList();
+    }
+
+    private static BigDecimal sum(List<Map<String, Cell>> rows, String header) {
+        return rows.stream().filter(r -> r.get(header) != null).map(r -> number(r, header)).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    @Test
+    void theContributionsAskedForInThreeLanguagesAndOnlyWithThePayrollRight() throws Exception {
+        Staff s = staff();
+        json(post("/employees/" + s.karim() + "/family"), s.token(), "{\"relationship\": \"CHILD\", \"name\": \"Lina\", \"birthDate\": \""
+                + MONTH.atDay(1).minusYears(8) + "\"}", 201);
+        json(post("/payroll-calcs"), s.token(), "{\"period\": \"" + MONTH + "\"}", 201);
+        String month = CONTRIBUTIONS + "?period=" + MONTH;
+
+        XSSFWorkbook fr = xlsx(get(month + "&contributions=AMO,CIMR&family=true&lang=fr"), s.token(), null, "contributions-fr.xlsx");
+        List<Map<String, Cell>> detail = rows(fr.getSheet("Détail"), "Nom");
+        assertThat(detail.stream().map(r -> text(r, "Cotisation")).filter(java.util.Objects::nonNull).distinct())
+                .containsExactlyInAnyOrder("AMO", "AMO, solidarité", "CIMR");
+        assertThat(detail.get(0)).doesNotContainKeys("Net imposable", "Plafond mensuel");
+        assertThat(number(row(detail, "Nom", "Karim Alaoui"), "Enfants (famille enregistrée à ce jour)")).isEqualByComparingTo("1");
+        assertThat(rows(fr.getSheet("Famille"), "Salarié")).hasSize(1);
+        assertThat(fr.getSheet("Récapitulatif").getRow(1).getCell(0).getStringCellValue()).contains("AMO, CIMR");
+        assertThat(xlsx(get(month + "&contributions=CIMR&lang=ar"), s.token(), null, "contributions-ar.xlsx").getSheet("التفاصيل").isRightToLeft()).isTrue();
+        // A month without payroll says so.
+        List<Map<String, Cell>> none = rows(xlsx(get(CONTRIBUTIONS + "?lang=en&period=2020-01"), s.token(), null, "contributions-none.xlsx")
+                .getSheet("Due and paid"), "Month");
+        assertThat(text(none.get(0), "Payroll")).isEqualTo("No payroll");
+        assertThat(none.get(0).get("Due")).isNull();
+
+        json(get(month + "&contributions=VAT"), s.token(), null, 400);
+        json(get(CONTRIBUTIONS + "?period=soon"), s.token(), null, 400);
+        json(get(CONTRIBUTIONS + "?period=1800"), s.token(), null, 400);
+
+        Map<String, String> jobs = new LinkedHashMap<>();
+        for (JsonNode j : json(get("/access/job-roles"), s.token(), null, 200)) jobs.put(j.get("code").asText(), j.get("id").asText());
+        json(get(month), as(s.token(), jobs.get("HR_OFFICER")), null, 403);
+        json(get(month), as(s.token(), jobs.get("SALES_REP")), null, 403);
+        xlsx(get(month), as(s.token(), jobs.get("PAYROLL_OFFICER")), null, "contributions-officer.xlsx");
+        assertThat(ApiTokenPaths.allows("GET", CONTRIBUTIONS, Set.of("payroll:read", "payroll:write"))).isFalse();
+
+        // Another organization's file has none of these people.
+        XSSFWorkbook other = xlsx(get(month + "&family=true&lang=en"), signUpAndLogin(), null, "contributions-other.xlsx");
+        assertThat(rows(other.getSheet("Detail"), "Name")).hasSize(1);
+        assertThat(rows(other.getSheet("Family"), "Employee")).isEmpty();
     }
 
     private String as(String admin, String job) throws Exception {

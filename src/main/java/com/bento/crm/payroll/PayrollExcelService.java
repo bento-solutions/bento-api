@@ -248,6 +248,31 @@ public class PayrollExcelService {
         PayrollXlsx x = new PayrollXlsx(w.rightToLeft());
         x.table(w.t("sheet.employees"), titles, employeeColumns(w, orgId, staff, family, today, payroll), staff, w.t("total"));
 
+        familySheet(x, w, titles, staff, family);
+
+        record Held(PayrollDtos.Employee employee, QualificationDtos.Qualification q) {}
+        Map<UUID, List<QualificationDtos.Qualification>> held = qualifications.byEmployee(orgId, null);
+        List<Col<Held>> q = new ArrayList<>();
+        q.add(text(w, "employee", h -> fullName(h.employee())));
+        q.add(text(w, "employeeCin", h -> h.employee().cin()));
+        q.add(text(w, "qualification", h -> h.q().title()));
+        q.add(text(w, "category", h -> w.code("category", h.q().category())));
+        q.add(text(w, "school", h -> h.q().school()));
+        q.add(text(w, "level", h -> h.q().level()));
+        q.add(text(w, "specialty", h -> h.q().specialty()));
+        q.add(text(w, "mention", h -> h.q().mention()));
+        q.add(Col.of(null, w.t("obtainedOn"), Kind.DATE, h -> h.q().obtainedOn()));
+        q.add(Col.of(null, w.t("obtainedYear"), Kind.NUMBER, h -> h.q().obtainedYear()));
+        q.add(text(w, "proof", h -> h.q().documentTitle()));
+        q.add(text(w, "comment", h -> h.q().comment()));
+        x.table(w.t("sheet.qualifications"), titles, q, staff.stream()
+                .flatMap(e -> held.getOrDefault(e.id(), List.of()).stream().map(o -> new Held(e, o))).toList(), null);
+        return new PayslipPdfService.File("employees-" + today + ".xlsx", x.bytes());
+    }
+
+    /** One row per relative of these employees. */
+    static void familySheet(PayrollXlsx x, PayrollExportTexts w, List<String> titles, List<PayrollDtos.Employee> staff,
+                            Map<UUID, FamilyDtos.Family> family) {
         record Kin(PayrollDtos.Employee employee, FamilyDtos.Relative r) {
             FamilyDtos.Marriage last() {
                 return r.marriages().isEmpty() ? null : r.marriages().get(r.marriages().size() - 1);
@@ -280,25 +305,6 @@ public class PayrollExcelService {
         f.add(text(w, "custodyFinal", k -> k.r().custodyHolder() == null ? null : w.yesNo(k.r().custodyFinal())));
         f.add(text(w, "note", k -> k.r().note()));
         x.table(w.t("sheet.family"), titles, f, kin, null);
-
-        record Held(PayrollDtos.Employee employee, QualificationDtos.Qualification q) {}
-        Map<UUID, List<QualificationDtos.Qualification>> held = qualifications.byEmployee(orgId, null);
-        List<Col<Held>> q = new ArrayList<>();
-        q.add(text(w, "employee", h -> fullName(h.employee())));
-        q.add(text(w, "employeeCin", h -> h.employee().cin()));
-        q.add(text(w, "qualification", h -> h.q().title()));
-        q.add(text(w, "category", h -> w.code("category", h.q().category())));
-        q.add(text(w, "school", h -> h.q().school()));
-        q.add(text(w, "level", h -> h.q().level()));
-        q.add(text(w, "specialty", h -> h.q().specialty()));
-        q.add(text(w, "mention", h -> h.q().mention()));
-        q.add(Col.of(null, w.t("obtainedOn"), Kind.DATE, h -> h.q().obtainedOn()));
-        q.add(Col.of(null, w.t("obtainedYear"), Kind.NUMBER, h -> h.q().obtainedYear()));
-        q.add(text(w, "proof", h -> h.q().documentTitle()));
-        q.add(text(w, "comment", h -> h.q().comment()));
-        x.table(w.t("sheet.qualifications"), titles, q, staff.stream()
-                .flatMap(e -> held.getOrDefault(e.id(), List.of()).stream().map(o -> new Held(e, o))).toList(), null);
-        return new PayslipPdfService.File("employees-" + today + ".xlsx", x.bytes());
     }
 
     private List<Col<PayrollDtos.Employee>> employeeColumns(PayrollExportTexts w, UUID orgId, List<PayrollDtos.Employee> staff,
@@ -434,7 +440,7 @@ public class PayrollExcelService {
 
     // ── Helpers ──
 
-    private static <T> Col<T> text(PayrollExportTexts w, String key, Function<T, Object> value) {
+    static <T> Col<T> text(PayrollExportTexts w, String key, Function<T, Object> value) {
         return Col.of(null, w.t(key), Kind.TEXT, value);
     }
 
@@ -462,26 +468,26 @@ public class PayrollExcelService {
         return known.isEmpty() ? null : known.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    private static String fullName(PayrollDtos.Employee e) {
+    static String fullName(PayrollDtos.Employee e) {
         return e.firstName() + " " + e.lastName();
     }
 
     /** From the top of the organization down to the employee's unit. */
-    private static String unit(HrDtos.Profile p) {
+    static String unit(HrDtos.Profile p) {
         if (p == null || p.orgUnitPath() == null || p.orgUnitPath().isEmpty()) return null;
         return String.join(" / ", p.orgUnitPath());
     }
 
-    private static String grade(HrDtos.Profile p) {
+    static String grade(HrDtos.Profile p) {
         if (p == null || p.gradeCode() == null) return null;
         return p.gradeName() == null || p.gradeName().equals(p.gradeCode()) ? p.gradeCode() : p.gradeCode() + " · " + p.gradeName();
     }
 
-    private static String day(LocalDate d) {
+    static String day(LocalDate d) {
         return d == null ? "" : d.format(DateTimeFormatter.ofPattern("dd/MM/yyyy", Locale.ROOT));
     }
 
-    private Map<UUID, String> costCenters(UUID orgId) {
+    Map<UUID, String> costCenters(UUID orgId) {
         Map<UUID, String> out = new HashMap<>();
         jdbc.query("SELECT id, code, name FROM ledger_cost_center WHERE organization_id = ?", rs -> {
             out.put(rs.getObject("id", UUID.class), rs.getString("code") + " · " + rs.getString("name"));

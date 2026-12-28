@@ -21,7 +21,7 @@ import java.util.function.Function;
  */
 final class PayrollXlsx {
 
-    enum Kind { TEXT, MONEY, NUMBER, PERCENT, DATE }
+    enum Kind { TEXT, MONEY, NUMBER, PERCENT, DATE, MONTH }
 
     /** total: what the totals row shows in this column; null leaves it empty. */
     record Col<T>(String band, String header, Kind kind, Function<T, Object> value, Function<List<T>, BigDecimal> total) {
@@ -85,6 +85,7 @@ final class PayrollXlsx {
             case NUMBER, TEXT -> null; // General: 31 stays 31, 1.5 stays 1.5
             case PERCENT -> "0.00%";
             case DATE -> "dd/mm/yyyy";
+            case MONTH -> "mm/yyyy";
         };
         if (format != null) s.setDataFormat(wb.createDataFormat().getFormat(format));
         return s;

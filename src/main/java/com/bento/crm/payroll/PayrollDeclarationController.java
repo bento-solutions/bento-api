@@ -8,6 +8,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -28,11 +29,26 @@ public class PayrollDeclarationController {
 
     private final PayrollDeclarationService declarations;
     private final DeclarationPdfService pdfs;
+    private final PayrollContributionsService contributions;
 
     @GetMapping
     @PreAuthorize(READ)
     public Overview overview(@RequestParam int year) {
         return declarations.overview(year);
+    }
+
+    /**
+     * The contributions and income tax in Excel, due and paid, per employee, month and contribution. period: YYYY-MM or YYYY;
+     * contributions: CNSS, AMO, CIMR, IR, FAMILY_ALLOWANCE, TRAINING_TAX (none: all). The payments posted in the ledger
+     * need its own right.
+     */
+    @GetMapping("/contributions.xlsx")
+    @PreAuthorize(READ)
+    public ResponseEntity<byte[]> contributions(@RequestParam String period, @RequestParam(required = false) List<String> contributions,
+                                                @RequestParam(defaultValue = "false") boolean family,
+                                                @RequestParam(required = false) String lang, Authentication auth) {
+        boolean ledger = auth.getAuthorities().stream().anyMatch(a -> "LEDGER_READ".equals(a.getAuthority()));
+        return PayrollExcelService.response(this.contributions.file(period, contributions, family, lang, ledger));
     }
 
     @GetMapping("/employer")
