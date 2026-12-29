@@ -113,13 +113,14 @@ class VoiceAssistantTest extends IntegrationTestBase {
     }
 
     @Test
-    void offUntilAnAdminSwitchesItOnForTheUser() throws Exception {
+    void offUntilAnAdminSwitchesItOn_thenOpenToAdminsAndToTheUsersTheyChoose() throws Exception {
         String admin = signUpAndLogin();
         assertThat(access(admin)).isEqualTo("OFF");
         settings(admin, "{\"enabled\": true, \"monthlyBudgetUsd\": 30, \"userIds\": []}");
-        assertThat(access(admin)).isEqualTo("NOT_ALLOWED");
-        settings(admin, "{\"userIds\": [\"" + userIdOf(admin) + "\"]}");
         assertThat(access(admin)).isEqualTo("READY");
+        // An admin who joins after the list was saved is not on it, and needs no place there.
+        String laterAdmin = tokenForNewUser(orgIdOf(admin), UserRole.ADMIN);
+        assertThat(access(laterAdmin)).isEqualTo("READY");
 
         String sales = tokenForNewUser(orgIdOf(admin), UserRole.SALESPERSON);
         assertThat(access(sales)).isEqualTo("NOT_ALLOWED");
@@ -127,6 +128,20 @@ class VoiceAssistantTest extends IntegrationTestBase {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\": false}")).andExpect(status().isForbidden());
         mockMvc.perform(post("/assistant/voice/ask").header("Authorization", "Bearer " + sales)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"text\": \"hello\"}")).andExpect(status().isForbidden());
+
+        // The settings page is told who has it as an admin, apart from the people chosen.
+        settings(admin, "{\"userIds\": [\"" + userIdOf(sales) + "\"]}");
+        assertThat(access(sales)).isEqualTo("READY");
+        JsonNode saved = json.readTree(mockMvc.perform(get("/assistant/voice/settings").header("Authorization", "Bearer " + admin))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        List<String> admins = new ArrayList<>();
+        saved.path("adminIds").forEach(id -> admins.add(id.asText()));
+        assertThat(admins).containsExactlyInAnyOrder(String.valueOf(userIdOf(admin)), String.valueOf(userIdOf(laterAdmin)));
+        assertThat(saved.path("userIds")).hasSize(1);
+
+        // Off means off for everyone, admins included.
+        settings(admin, "{\"enabled\": false}");
+        assertThat(access(laterAdmin)).isEqualTo("OFF");
     }
 
     @Test

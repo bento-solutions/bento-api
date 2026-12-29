@@ -2,6 +2,7 @@ package com.bento.crm.assistant.voice;
 
 import com.bento.crm.apitoken.model.ApiScope;
 import com.bento.crm.apitoken.security.ApiTokenPrincipal;
+import com.bento.crm.common.model.Permission;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -159,11 +160,15 @@ public class VoiceAssistantService {
         return model.configured() ? permission(caller) : Access.NOT_SET_UP;
     }
 
-    /** What the organization's settings allow this person, whichever AI provider the request needs. */
+    /**
+     * What the organization's settings allow this person, whichever AI provider the request needs. An admin
+     * needs no place on the list: they are the ones who fill it, and "ask an admin" is no answer to them.
+     */
     Access permission(Caller caller) {
         VoiceAssistantStore.Settings settings = store.settings(caller.organizationId());
         if (!settings.enabled()) return Access.OFF;
-        if (!settings.userIds().contains(caller.userId())) return Access.NOT_ALLOWED;
+        boolean admin = caller.authorities().contains(Permission.ADMIN_ACCESS.getAuthority());
+        if (!admin && !settings.userIds().contains(caller.userId())) return Access.NOT_ALLOWED;
         if (store.spentThisMonth(caller.organizationId()).compareTo(settings.monthlyBudgetUsd()) >= 0) return Access.BUDGET_REACHED;
         return Access.READY;
     }

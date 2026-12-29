@@ -1,6 +1,8 @@
 package com.bento.crm.assistant.voice;
 
+import com.bento.crm.access.AccessService;
 import com.bento.crm.common.context.TenantContext;
+import com.bento.crm.common.model.Permission;
 import com.bento.crm.common.security.CurrentUser;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
@@ -25,8 +27,8 @@ import java.util.UUID;
 
 /**
  * The voice assistant for signed-in users ({@code /assistant/voice}): ask, confirm a proposed
- * change, cancel, and see whether it is available to me. Admins choose who may use it and set
- * the organization's monthly budget, and see this month's usage.
+ * change, cancel, and see whether it is available to me. Admins may always use it once it is on;
+ * they choose who else may, set the organization's monthly budget, and see this month's usage.
  */
 @RestController
 @RequestMapping("/assistant/voice")
@@ -37,9 +39,11 @@ public class VoiceAssistantController {
     private final VoiceAssistantStore store;
     private final VoiceModel model;
     private final VoiceTranscription transcription;
+    private final AccessService access;
 
     public VoiceAssistantController(VoiceAssistantService assistant, VoiceAssistantStore store, VoiceModel model,
-                                    VoiceTranscription transcription) {
+                                    VoiceTranscription transcription, AccessService access) {
+        this.access = access;
         this.transcription = transcription;
         this.assistant = assistant;
         this.store = store;
@@ -126,6 +130,7 @@ public class VoiceAssistantController {
         out.put("enabled", s.enabled());
         out.put("monthlyBudgetUsd", s.monthlyBudgetUsd());
         out.put("userIds", s.userIds());
+        out.put("adminIds", access.activeUsersWith(org, Permission.ADMIN_ACCESS));
         out.put("spentThisMonthUsd", store.spentThisMonth(org));
         out.put("usageByUser", store.usageByUserThisMonth(org));
         return out;

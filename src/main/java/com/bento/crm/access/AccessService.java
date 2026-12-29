@@ -400,6 +400,12 @@ public class AccessService {
         return jdbc.query(sql, (rs, i) -> row(rs), org);
     }
 
+    /** The active users who hold a permission, through their job role or else their Bento role. */
+    public Set<UUID> activeUsersWith(UUID org, Permission permission) {
+        return users(org, false).stream().filter(r -> r.active && r.permissions().contains(permission))
+                .map(r -> r.id).collect(Collectors.toSet());
+    }
+
     private List<Row> lockUsers(UUID org) {
         return users(org, true);
     }
