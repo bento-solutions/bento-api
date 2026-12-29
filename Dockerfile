@@ -14,13 +14,24 @@ RUN mvn clean package -DskipTests \
     -Dmaven.wagon.http.ssl.ignore.validity.dates=true
 
 # Runtime stage
-# Health checks use curl: the Java 25 image has no wget (it took the API down on 2026-12-14).
+# Health checks use curl, installed below: the base image has neither curl nor wget (a missing wget
+# took the API down on 2026-12-14).
 # Java 25, not 21: since Java 24 a virtual thread blocked in or on `synchronized` no longer pins its
 # carrier thread (JEP 491). On 21 that pinning froze every request on 2026-12-13. The code is still
 # compiled to Java 21 bytecode (<release> in pom.xml), so local Java 21 builds keep working.
-FROM maven:3.9-eclipse-temurin-25
+# Not the maven image: its 3.9 tag stopped at Java 25.0.4.1, whose time-zone rules are out of date.
+FROM eclipse-temurin:25-jre-noble
 
 WORKDIR /app
+
+# Morocco went back to GMT for good on 2026-09-20. Time-zone rules older than 2026c still say GMT+1,
+# which runs reminders and WhatsApp business hours an hour early, so such a Java does not ship.
+RUN v=$(java -XshowSettings:locale -version 2>&1 | sed -n 's/.*tzdata version = //p'); \
+    expr "$v" ">=" 2026c > /dev/null || { echo "Java's time-zone rules are ${v:-unknown}; 2026c or later is needed"; exit 1; }
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends curl && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN groupadd -g 1001 appgroup && \
     useradd -m -u 1001 -g appgroup appuser
