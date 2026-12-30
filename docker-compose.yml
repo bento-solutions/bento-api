@@ -104,6 +104,12 @@ services:
       VOICE_AI_MODEL: ${VOICE_AI_MODEL:-deepseek-v4-pro}
       # Speech-to-text for the voice bar (ElevenLabs). Empty: the browser transcribes with Whisper.
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      # Google Calendar sync. Client id, client secret or token key (32+ characters) empty: the Google
+      # part is off. Changing CALENDAR_TOKEN_KEY means every organization connects its mailbox again.
+      GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
+      GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-https://crmbento.com/calendar}
+      CALENDAR_TOKEN_KEY: ${CALENDAR_TOKEN_KEY:-}
       # Website lead intake (POST /public/leads). Either one empty: the endpoint is off.
       LEAD_INTAKE_SECRET: ${LEAD_INTAKE_SECRET:-}
       LEAD_INTAKE_ORGANIZATION_ID: ${LEAD_INTAKE_ORGANIZATION_ID:-}
