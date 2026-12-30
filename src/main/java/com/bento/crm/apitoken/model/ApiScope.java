@@ -34,6 +34,10 @@ public enum ApiScope {
     TASKS_READ("tasks:read", Set.of(Permission.TASKS_READ)),
     /** Create and update tasks. Never delete. */
     TASKS_WRITE("tasks:write", Set.of(Permission.TASKS_READ, Permission.TASKS_CREATE, Permission.TASKS_WRITE)),
+    /** Read the calendar: events, and the dated items of the modules the owner may read. */
+    CALENDAR_READ("calendar:read", Set.of(Permission.CALENDAR_READ)),
+    /** Create, change and delete calendar events; guests get Google's invitation when a mailbox is connected. */
+    CALENDAR_WRITE("calendar:write", Set.of(Permission.CALENDAR_READ, Permission.CALENDAR_WRITE)),
     /** Read employees and payroll runs, compute a month's payroll without saving it, and read the ledger. */
     PAYROLL_READ("payroll:read", Set.of(Permission.PAYROLL_READ, Permission.HR_READ, Permission.LEDGER_READ),
             Set.of(Permission.PAYROLL_READ, Permission.HR_READ)),

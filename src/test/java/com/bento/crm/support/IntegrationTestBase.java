@@ -62,6 +62,8 @@ public abstract class IntegrationTestBase {
     private static final Path fileStorage;
     /** Stand-in for the Baileys bot, shared by the whole suite like the containers. */
     protected static final FakeBot fakeBot = new FakeBot();
+    /** Stand-in for Google's OAuth and Calendar endpoints. */
+    protected static final FakeGoogle fakeGoogle = new FakeGoogle();
 
     static {
         // Match the production/dev image (docker-compose*.yml) so schema behaviour the tests
@@ -97,6 +99,16 @@ public abstract class IntegrationTestBase {
         registry.add("whatsapp.baileys.base-url", fakeBot::baseUrl);
         registry.add("whatsapp.baileys.api-key", () -> FakeBot.API_KEY);
         registry.add("whatsapp.baileys.webhook-secret", () -> FakeBot.WEBHOOK_SECRET);
+        registry.add("app.calendar.google.client-id", () -> FakeGoogle.CLIENT_ID);
+        registry.add("app.calendar.google.client-secret", () -> FakeGoogle.CLIENT_SECRET);
+        registry.add("app.calendar.google.token-key", () -> FakeGoogle.TOKEN_KEY);
+        registry.add("app.calendar.google.redirect-uri", () -> "http://localhost:4310/calendar");
+        registry.add("app.calendar.google.auth-url", () -> fakeGoogle.baseUrl() + "/auth");
+        registry.add("app.calendar.google.token-url", () -> fakeGoogle.baseUrl() + "/token");
+        registry.add("app.calendar.google.revoke-url", () -> fakeGoogle.baseUrl() + "/revoke");
+        registry.add("app.calendar.google.api-url", () -> fakeGoogle.baseUrl() + "/calendar");
+        // The tests ask for a sync themselves; the scheduler must not run one in the middle of a test.
+        registry.add("app.calendar.google.sync-initial-delay-ms", () -> "86400000");
     }
 
     @Autowired

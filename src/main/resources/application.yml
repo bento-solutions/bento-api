@@ -255,6 +255,20 @@ app:
       api-key: ${ELEVENLABS_API_KEY:}
       base-url: ${ELEVENLABS_BASE_URL:https://api.elevenlabs.io}
       model: ${ELEVENLABS_MODEL:scribe_v3}
+  calendar:
+    # Events without their own time zone, and where a day starts and ends.
+    time-zone: ${CALENDAR_TIME_ZONE:Africa/Casablanca}
+    google:
+      # The OAuth client (Google Cloud console, type "Web application") a mailbox's calendar is connected with.
+      # Client id, client secret or token key empty: the Google part is off and the calendar runs on Bento's data.
+      client-id: ${GOOGLE_OAUTH_CLIENT_ID:}
+      client-secret: ${GOOGLE_OAUTH_CLIENT_SECRET:}
+      # Where Google sends the person back: the calendar page. Must be listed on the OAuth client, character for character.
+      redirect-uri: ${GOOGLE_OAUTH_REDIRECT_URI:${FRONTEND_URL:${PAYMENTS_PUBLIC_URL:http://localhost:3000}}/calendar}
+      # Any random secret of 32 characters or more: the refresh tokens are stored encrypted with a key derived from it.
+      # Changing it later means every organization connects its mailbox again.
+      token-key: ${CALENDAR_TOKEN_KEY:}
+      sync-interval-ms: ${CALENDAR_SYNC_INTERVAL_MS:300000}
   lead-intake:
     # POST /public/leads lets our own websites file a visitor who asked to be contacted. The
     # site's server sends the secret in the X-Lead-Intake-Secret header; the leads land in this

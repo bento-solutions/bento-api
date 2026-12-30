@@ -41,7 +41,7 @@ public final class AccessCatalog {
         // Everyone
         role("SELF_SERVICE", "GENERAL", SELF_SERVICE);
         role("COLLABORATION", "GENERAL", GROUPS_READ, GROUPS_CREATE, GROUPS_WRITE, TASKS_READ, TASKS_CREATE, TASKS_WRITE,
-                FILES_READ, FILES_WRITE);
+                FILES_READ, FILES_WRITE, CALENDAR_READ, CALENDAR_WRITE);
         role("REPORTS", "GENERAL", ANALYTICS_READ);
 
         // Sales and customers

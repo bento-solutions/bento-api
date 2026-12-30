@@ -129,6 +129,12 @@ public enum Permission {
     // Access management: giving users a job role and access roles, and defining job roles.
     ACCESS_MANAGE("ACCESS_MANAGE"),
 
+    // Calendar: the organization's events (WRITE creates, changes and deletes them, guests included). Connecting the
+    // Google account they follow needs ADMIN_ACCESS. The dated items of other modules shown on the calendar keep their
+    // own permissions.
+    CALENDAR_READ("CALENDAR_READ"),
+    CALENDAR_WRITE("CALENDAR_WRITE"),
+
     // Personal API tokens (for AI agents and integrations).
     API_TOKENS_MANAGE("API_TOKENS_MANAGE"),
 
@@ -159,6 +165,7 @@ public enum Permission {
                     WHATSAPP_READ, WHATSAPP_READ_ALL, WHATSAPP_SEND, WHATSAPP_DRAFT, WHATSAPP_ADMIN,
                     LEDGER_READ, LEDGER_WRITE, LEDGER_CLOSE, PAYROLL_SETTINGS_WRITE,
                     HR_READ, HR_WRITE, PAYROLL_READ, PAYROLL_WRITE, SELF_SERVICE, ACCESS_MANAGE,
+                    CALENDAR_READ, CALENDAR_WRITE,
                     API_TOKENS_MANAGE,
                     ADMIN_ACCESS
             );
@@ -180,6 +187,7 @@ public enum Permission {
                     ANALYTICS_READ,
                     WHATSAPP_READ, WHATSAPP_READ_ALL, WHATSAPP_SEND, WHATSAPP_DRAFT,
                     LEDGER_READ, LEDGER_WRITE, SELF_SERVICE,
+                    CALENDAR_READ, CALENDAR_WRITE,
                     API_TOKENS_MANAGE
             );
             case SALESPERSON -> Set.of(
@@ -192,6 +200,7 @@ public enum Permission {
                     FILES_READ, FILES_WRITE,
                     ANALYTICS_READ,
                     WHATSAPP_READ, WHATSAPP_SEND, WHATSAPP_DRAFT, SELF_SERVICE,
+                    CALENDAR_READ, CALENDAR_WRITE,
                     API_TOKENS_MANAGE
             );
             case SUPPORT -> Set.of(
@@ -202,6 +211,7 @@ public enum Permission {
                     FILES_READ, FILES_WRITE,
                     ANALYTICS_READ,
                     WHATSAPP_READ, WHATSAPP_SEND, WHATSAPP_DRAFT, SELF_SERVICE,
+                    CALENDAR_READ, CALENDAR_WRITE,
                     API_TOKENS_MANAGE
             );
             case VIEWER -> Set.of(
@@ -209,7 +219,7 @@ public enum Permission {
                     TICKETS_READ, TASKS_READ, GROUPS_READ,
                     FILES_READ,
                     ANALYTICS_READ,
-                    WHATSAPP_READ, SELF_SERVICE
+                    WHATSAPP_READ, SELF_SERVICE, CALENDAR_READ
             );
         };
     }

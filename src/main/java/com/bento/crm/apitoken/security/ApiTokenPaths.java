@@ -36,6 +36,8 @@ public final class ApiTokenPaths {
     private static final Set<String> PAYROLL_WRITE = Set.of("payroll:write");
     private static final Set<String> LEDGER_READ = ApiScope.LEDGER_READERS;
     private static final Set<String> CASHPLAN_READ = Set.of("cashplan:read");
+    private static final Set<String> CALENDAR_READ = Set.of("calendar:read", "calendar:write");
+    private static final Set<String> CALENDAR_WRITE = Set.of("calendar:write");
 
     private static Rule rule(String method, String regex, Set<String> scopes) {
         return new Rule(method, Pattern.compile(regex), scopes);
@@ -84,6 +86,12 @@ public final class ApiTokenPaths {
             rule("GET", "^/ledger/partners/" + UUID + "/statement$", LEDGER_READ),
 
             rule("GET", "^/bank/cash-plan$", CASHPLAN_READ),
+
+            rule("GET", "^/calendar/(events|feed)$", CALENDAR_READ),
+            rule("GET", "^/calendar/events/" + UUID + "$", CALENDAR_READ),
+            rule("POST", "^/calendar/events$", CALENDAR_WRITE),
+            rule("PUT", "^/calendar/events/" + UUID + "$", CALENDAR_WRITE),
+            rule("DELETE", "^/calendar/events/" + UUID + "$", CALENDAR_WRITE),
 
             rule("GET", "^/api-tokens/me$", ANY),
             rule("*", "^/mcp$", ANY)
