@@ -67,7 +67,11 @@ class DataImportFlowTest extends IntegrationTestBase {
     private String download(String path, String token) throws Exception {
         MockHttpServletResponse res = mockMvc.perform(get(path).header("Authorization", "Bearer " + token)).andReturn().getResponse();
         assertThat(res.getStatus()).isEqualTo(200);
-        return new String(res.getContentAsByteArray(), StandardCharsets.UTF_8);
+        // The text files are UTF-16 with a byte order mark and tabs: what Excel opens in columns on every PC.
+        byte[] bytes = res.getContentAsByteArray();
+        assertThat(res.getContentType()).isEqualTo("text/csv; charset=UTF-16LE");
+        assertThat(new byte[] {bytes[0], bytes[1]}).containsExactly(0xFF, 0xFE);
+        return new String(bytes, StandardCharsets.UTF_16LE);
     }
 
     private static void counts(JsonNode job, int total, int created, int duplicates, int errors) {
@@ -176,9 +180,9 @@ class DataImportFlowTest extends IntegrationTestBase {
         String errors = download("/imports/" + id + "/errors", admin);
         String[] lines = errors.split("\r\n");
         assertThat(lines).hasSize(3);
-        assertThat(lines[0]).startsWith("\uFEFF\"Nom\";\"Type\"").endsWith(";\"Erreur\"");
-        assertThat(lines[1]).contains("\"Rabat\"").endsWith(";\"Nom est vide\"");
-        assertThat(lines[2]).startsWith("\"Verrerie Oasis\";\"Sous-traitante\"");
+        assertThat(lines[0]).startsWith("\uFEFF\"Nom\"\t\"Type\"").endsWith("\t\"Erreur\"");
+        assertThat(lines[1]).contains("\"Rabat\"").endsWith("\t\"Nom est vide\"");
+        assertThat(lines[2]).startsWith("\"Verrerie Oasis\"\t\"Sous-traitante\"");
 
         // Corrected and imported again, the error column being ignored.
         String fixed = lines[0] + "\r\n" + lines[1].replaceFirst("^\"\"", "\"Clinique Les Tilleuls\"") + "\r\n";
@@ -273,6 +277,31 @@ class DataImportFlowTest extends IntegrationTestBase {
         assertThat(List.of(undone.get("removed").asInt(), undone.get("kept").asInt())).containsExactly(2, 0);
         assertThat(undone.get("status").asText()).isEqualTo("UNDONE");
         assertThat(count("SELECT count(*) FROM partner WHERE organization_id = ? AND deleted_at IS NULL", orgIdOf(admin))).isZero();
+    }
+
+    @Test
+    void anErrorFileKeptFromBeforeIsWrittenForExcelOnItsWayOut() throws Exception {
+        String admin = signUpAndLogin();
+        JsonNode job = run(admin, "COMPANIES", "tiers.csv", "Name;Phone\n;0600\n", 201);
+        counts(job, 1, 0, 0, 1);
+        // As the first release stored it: UTF-8, semicolons, the guard in front of a value a spreadsheet would run.
+        byte[] old = "\uFEFF\"Name\";\"Phone\";\"Error\"\r\n\"\";\"'+212 600; poste 4\";\"Name is empty\"\r\n".getBytes(StandardCharsets.UTF_8);
+        jdbc.update("UPDATE data_import SET error_file = ? WHERE id = ?", old, UUID.fromString(job.get("id").asText()));
+
+        String errors = download("/imports/" + job.get("id").asText() + "/errors", admin);
+        assertThat(errors).isEqualTo("\uFEFF\"Name\"\t\"Phone\"\t\"Error\"\r\n\"\"\t\"'+212 600; poste 4\"\t\"Name is empty\"\r\n");
+    }
+
+    @Test
+    void aFileSavedWithASeparatorLineIsRead() throws Exception {
+        String admin = signUpAndLogin();
+        counts(run(admin, "COMPANIES", "a.csv", "sep=;\r\nName;City\r\nAtlas, SARL;Fès\r\n", 201), 1, 1, 0, 0);
+        counts(run(admin, "COMPANIES", "b.csv", "sep=,\nName,City\nRif; Trading,Tanger\n", 201), 1, 1, 0, 0);
+        assertThat(jdbc.queryForList("SELECT name FROM partner WHERE organization_id = ?", String.class, orgIdOf(admin)))
+                .containsExactlyInAnyOrder("Atlas, SARL", "Rif; Trading");
+        // The line with the mistake keeps the number it has in the file, the separator line being line 1.
+        JsonNode check = json(upload("/imports/preview", "COMPANIES", "c.csv", "sep=;\nName;City\n;Rabat\n".getBytes(StandardCharsets.UTF_8), null, null), admin, null, 200);
+        assertThat(check.get("rows").get(0).get("line").asInt()).isEqualTo(3);
     }
 
     // ── Products ──
@@ -486,7 +515,7 @@ class DataImportFlowTest extends IntegrationTestBase {
                 String entity = e.get("entity").asText();
                 String csv = download("/imports/entities/" + entity + "/sample?format=csv&lang=" + lang, admin);
                 String[] lines = csv.split("\r\n");
-                assertThat(lines[0].split(";")).as(entity + " " + lang).hasSize(e.get("columns").size());
+                assertThat(lines[0].split("\t")).as(entity + " " + lang).hasSize(e.get("columns").size());
                 assertThat(lines[0]).contains("\"" + e.get("columns").get(0).get("label").asText() + "\"");
 
                 MockHttpServletResponse res = mockMvc.perform(get("/imports/entities/" + entity + "/sample?format=xlsx&lang=" + lang)

@@ -53,6 +53,62 @@ class ImportParsingTest {
     }
 
     @Test
+    void aSeparatorLineIsObeyedAndIsNotTheTitleLine() {
+        ImportFileReader.Table t = csv("sep=;\r\nname;city\r\nAtlas, SARL;Rabat\r\n");
+        assertThat(t.headers()).containsExactly("name", "city");
+        assertThat(t.lines().get(0).cells()).containsExactly("Atlas, SARL", "Rabat");
+        assertThat(t.lines().get(0).number()).isEqualTo(3);
+        // It wins over what the title line looks like, whatever its case, quotes or trailing separators.
+        assertThat(csv("SEP=,\nname;x,city\nAtlas,Rabat\n").headers()).containsExactly("name;x", "city");
+        assertThat(csv("\"sep=;\";;\nname;city\nAtlas;Rabat\n").headers()).containsExactly("name", "city");
+        assertThat(csv("sep=\t\nname\tcity\nAtlas\tRabat\n").lines().get(0).cells()).containsExactly("Atlas", "Rabat");
+        // With a byte order mark in front, as Excel's own "CSV UTF-8" has.
+        assertThat(csv("\uFEFFsep=;\nname;city\nAtlas;Rabat\n").headers()).containsExactly("name", "city");
+        // Only a first line: a cell that merely starts with those letters is data.
+        assertThat(csv("name;city\nsep=;\n").lines().get(0).cells().get(0)).isEqualTo("sep=");
+        assertThat(csv("separator;city\nAtlas;Rabat\n").headers()).containsExactly("separator", "city");
+    }
+
+    @Test
+    void theFilesHandedOutAreUtf16WithTabsAndReadBackAsTheyWere() {
+        List<String> titles = List.of("Nom", "Société", "الملاحظات");
+        List<List<String>> rows = List.of(
+                List.of("Hôtel \"Les Amandiers\"", "Atlas; Négoce, SARL", "محمد العلوي"),
+                List.of("two\nlines", "a\tb", ""));
+        byte[] file = ImportFileWriter.csv(titles, rows, false);
+
+        // What Excel needs to open it in columns on any PC: the UTF-16 byte order mark, then tabs between quoted cells.
+        assertThat(java.util.Arrays.copyOf(file, 2)).containsExactly(0xFF, 0xFE);
+        assertThat(ImportFileWriter.written(file)).isTrue();
+        assertThat(ImportFileWriter.written("\uFEFFNom;x".getBytes(StandardCharsets.UTF_8))).isFalse();
+        String text = new String(file, StandardCharsets.UTF_16LE);
+        assertThat(text).startsWith("\uFEFF\"Nom\"\t\"Société\"\t\"الملاحظات\"\r\n").doesNotContain(";\"").doesNotContain("sep=");
+
+        ImportFileReader.Table back = ImportFileReader.read("sample.csv", file);
+        assertThat(back.headers()).containsExactlyElementsOf(titles);
+        assertThat(back.lines().get(0).cells()).containsExactlyElementsOf(rows.get(0));
+        // A tab inside a cell would open as one more column: it is written as a space.
+        assertThat(back.lines().get(1).cells()).containsExactly("two\nlines", "a b", "");
+    }
+
+    @Test
+    void theFileExcelSavesBackIsRead() {
+        // Excel keeps UTF-16 and tabs on a plain Save, and quotes only the cells that need it.
+        String saved = "Nom\tSociété\tNotes\r\nSalma Bénnani\t\"Atlas; SARL, Fès\"\tمحمد\r\n";
+        byte[] bytes = ("\uFEFF" + saved).getBytes(StandardCharsets.UTF_16LE);
+        ImportFileReader.Table t = ImportFileReader.read("sample.csv", bytes);
+        assertThat(t.headers()).containsExactly("Nom", "Société", "Notes");
+        assertThat(t.lines().get(0).cells()).containsExactly("Salma Bénnani", "Atlas; SARL, Fès", "محمد");
+    }
+
+    @Test
+    void theGuardOfAnErrorFileIsPutBackOnTheWayOut() {
+        byte[] file = ImportFileWriter.csv(List.of("Phone"), List.of(List.of("+212 600"), List.of("=SUM(A1)"), List.of("Abbas")), true);
+        assertThat(new String(file, StandardCharsets.UTF_16LE)).contains("\"'+212 600\"").contains("\"'=SUM(A1)\"").contains("\"Abbas\"");
+        assertThat(ImportFileReader.read("e.csv", file).lines().get(0).cells()).containsExactly("+212 600");
+    }
+
+    @Test
     void theGuardOfAnErrorFileIsTakenOffAgain() {
         assertThat(ImportFileReader.clean("'+212 600 000 000")).isEqualTo("+212 600 000 000");
         assertThat(ImportFileReader.clean("'=SUM(A1)")).isEqualTo("=SUM(A1)");

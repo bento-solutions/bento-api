@@ -21,6 +21,8 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Reads the file a person chose (CSV, XLSX or XLS) into its title line and its data lines, every cell as text.
@@ -144,15 +146,29 @@ final class ImportFileReader {
         }
     }
 
+    /** A first line "sep=;", which tells Excel the separator of a file and stays in the file with some tools. */
+    private static final Pattern SEP_LINE = Pattern.compile("\\A\\uFEFF?\"?sep=([;,\\t|])\"?[;,\\t]*(\\r\\n|\\r|\\n|\\z)", Pattern.CASE_INSENSITIVE);
+
     static List<List<String>> csv(String text) {
-        char sep = separator(text);
         List<List<String>> rows = new ArrayList<>();
+        int start = 0;
+        char sep;
+        Matcher named = SEP_LINE.matcher(text);
+        if (named.find()) {
+            sep = named.group(1).charAt(0);
+            start = named.end();
+            // Kept as an empty line, so the numbers of the lines stay those of the file.
+            rows.add(new ArrayList<>());
+        } else {
+            if (!text.isEmpty() && text.charAt(0) == '\uFEFF') start = 1;
+            sep = separator(text);
+        }
         List<String> row = new ArrayList<>();
         StringBuilder cell = new StringBuilder();
         boolean quoted = false;
         boolean wasQuoted = false;
         int n = text.length();
-        for (int i = 0; i < n; i++) {
+        for (int i = start; i < n; i++) {
             char ch = text.charAt(i);
             if (quoted) {
                 if (ch == '"') {

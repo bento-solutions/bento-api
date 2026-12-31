@@ -54,6 +54,9 @@ import java.util.UUID;
 @Service
 public class DataImportService {
 
+    /** The text files are UTF-16, which Excel opens in columns whatever the list separator of the PC. */
+    private static final String CSV_TYPE = "text/csv; charset=UTF-16LE";
+
     /** Lines a check sends back; the counts always cover the whole file. */
     private static final int PREVIEW_ROWS = 200;
     private static final int HISTORY = 200;
@@ -116,7 +119,7 @@ public class DataImportService {
         if ("xlsx".equalsIgnoreCase(format)) {
             return new Download(name + ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", xlsx(headers, rows));
         }
-        return new Download(name + ".csv", "text/csv; charset=UTF-8", csv(headers, rows, false));
+        return new Download(name + ".csv", CSV_TYPE, ImportFileWriter.csv(headers, rows, false));
     }
 
     // ── Checking and importing a file ──
@@ -207,7 +210,7 @@ public class DataImportService {
             if (!refused.isEmpty()) {
                 List<String> headers = new ArrayList<>(table.headers());
                 headers.add(ImportText.of(lang, "errorColumn"));
-                errorFile = csv(headers, refused, true);
+                errorFile = ImportFileWriter.csv(headers, refused, true);
             }
             jdbc.update("UPDATE data_import SET created_count = ?, duplicate_count = ?, error_count = ?, error_file = ? WHERE id = ?",
                     counts.ready, counts.duplicates, counts.errors, errorFile, id);
@@ -356,7 +359,12 @@ public class DataImportService {
         byte[] content = jdbc.queryForObject("SELECT error_file FROM data_import WHERE organization_id = ? AND id = ?", byte[].class, org, id);
         if (content == null) throw new ResourceNotFoundException("This import has no lines in error");
         String base = job.fileName().replaceAll("\\.[A-Za-z0-9]{1,5}$", "");
-        return new Download(base + "-errors.csv", "text/csv; charset=UTF-8", content);
+        if (!ImportFileWriter.written(content)) {
+            // An error file kept from before these files were written for Excel: the same lines, written the new way.
+            List<List<String>> rows = ImportFileReader.csv(ImportFileReader.decode(content));
+            if (!rows.isEmpty()) content = ImportFileWriter.csv(rows.get(0), rows.subList(1, rows.size()), true);
+        }
+        return new Download(base + "-errors.csv", CSV_TYPE, content);
     }
 
     /**
@@ -403,28 +411,6 @@ public class DataImportService {
         name = name.substring(name.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "").strip();
         if (name.isEmpty()) name = "import";
         return name.length() > 255 ? name.substring(name.length() - 255) : name;
-    }
-
-    /**
-     * A CSV that Excel opens as is: UTF-8 with a byte order mark, semicolons, every cell quoted.
-     *
-     * @param guard put an apostrophe in front of text a spreadsheet would run as a formula (the cells of an error file
-     *              come from someone's file); {@link ImportFileReader#clean} takes it off again on the way back in
-     */
-    private static byte[] csv(List<String> headers, List<List<String>> rows, boolean guard) {
-        StringBuilder b = new StringBuilder("\uFEFF");
-        line(b, headers, guard);
-        for (List<String> row : rows) line(b, row, guard);
-        return b.toString().getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static void line(StringBuilder b, List<String> cells, boolean guard) {
-        for (int i = 0; i < cells.size(); i++) {
-            String s = cells.get(i) == null ? "" : cells.get(i);
-            if (guard && !s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0) s = "'" + s;
-            b.append(i == 0 ? "" : ";").append('"').append(s.replace("\"", "\"\"")).append('"');
-        }
-        b.append("\r\n");
     }
 
     private static byte[] xlsx(List<String> headers, List<List<String>> rows) {
