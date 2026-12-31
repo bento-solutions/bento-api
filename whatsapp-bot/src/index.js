@@ -24,6 +24,7 @@ const deliverer = new WebhookDeliverer({
 const mirror = config.mirrorWebhookUrl ? startMirror({
     spool, file: path.join(config.dataDir, 'mirror.sqlite'), url: config.mirrorWebhookUrl,
     secret: config.mirrorWebhookSecret, sessionIds: config.mirrorSessionIds,
+    selfChatSessionIds: config.mirrorSelfChatSessionIds,
     logger: logger.child({ webhook: 'mirror' }), batchSize: config.webhookBatchSize,
 }) : null;
 if (mirror) logger.info({ sessions: config.mirrorSessionIds }, 'mirroring these sessions to a second webhook');

@@ -18,7 +18,7 @@ import {
     jidNormalizedUser,
     pnJidToE164,
 } from './jid.js';
-import { receiptStatus, toInbound } from './normalize.js';
+import { receiptStatus, toInbound, toSelfMessage } from './normalize.js';
 import { cappingState, newChatBlock, reachoutState, readingPauseMs, typingDelayMs } from './safety.js';
 
 const INSTANCE_ID = crypto.randomUUID();
@@ -347,9 +347,14 @@ export class Session {
 
     async forward(msg, origin) {
         if (isIgnoredJid(msg.key?.remoteJid)) return;
+        if (this.isOwnChat(jidNormalizedUser(msg.key.remoteJid))) {
+            const own = toSelfMessage(msg, origin);
+            // Goes to the mirror alone, for the sessions named there; the CRM never sees this chat.
+            if (own) this.spool.onSelfMessage?.(this.id, { ...own, phoneE164: this.me });
+            return;
+        }
         const inbound = toInbound(msg, origin);
         if (!inbound) return;
-        if (this.isOwnChat(inbound.chatJid)) return;
         const phone = await this.resolveContactPhone(inbound);
         if (!phone) {
             this.spool.hold(this.id, inbound.chatJid, inbound);
@@ -439,7 +444,9 @@ export class Session {
         }
 
         const pnJid = to ? e164ToPnJid(to) : null;
-        const opensChat = newChat || !this.spool.isKnownContact(this.id, [pnJid, jid && jidNormalizedUser(jid)]);
+        // The number's chat with itself is not a chat WhatsApp polices, nor one to act a part in.
+        const own = this.isOwnChat(pnJid) || this.isOwnChat(jid);
+        const opensChat = !own && (newChat || !this.spool.isKnownContact(this.id, [pnJid, jid && jidNormalizedUser(jid)]));
         if (opensChat) this.assertMayOpenChat();
 
         const guard = this.guard.tryAcquire(this.id);
@@ -465,7 +472,7 @@ export class Session {
 
         this.spool.markSending(this.id, messageId, target, text);
         try {
-            await this.actLikeAPerson(target, text, readUpTo);
+            if (!own) await this.actLikeAPerson(target, text, readUpTo);
             const sent = await this.sock.sendMessage(target, { text }, { messageId });
             const result = {
                 wamid: sent?.key?.id ?? messageId,
@@ -474,7 +481,7 @@ export class Session {
             };
             this.spool.completeSent(messageId, result);
             // Only a chat that was new counts toward the daily cap; a known one just gains an alias.
-            this.spool.rememberContact(this.id, [pnJid ?? jidNormalizedUser(target), jidNormalizedUser(target)], 'out');
+            if (!own) this.spool.rememberContact(this.id, [pnJid ?? jidNormalizedUser(target), jidNormalizedUser(target)], 'out');
             return result;
         } catch (err) {
             this.spool.forgetUnsent(messageId);

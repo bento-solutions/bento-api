@@ -103,6 +103,29 @@ export function toInbound(msg, origin) {
     };
 }
 
+/**
+ * A text the owner typed in the number's chat with itself ("message yourself"), for a receiver that
+ * takes requests that way. Returns null for anything else: media, a forwarded text (somebody else's
+ * words), history, and a message not sent by the account itself. Carries no contact, since there is none.
+ *
+ * @param origin 'live' | 'offline' | 'history'
+ */
+export function toSelfMessage(msg, origin) {
+    if (origin === 'history' || !msg?.key?.id || !msg.key.fromMe) return null;
+    const described = describeContent(msg.message);
+    if (described?.type !== 'text' || !described.body?.trim()) return null;
+    const context = normalizeMessageContent(msg.message)?.extendedTextMessage?.contextInfo;
+    if (context?.isForwarded || context?.forwardingScore > 0) return null;
+    // Without a time the receiver could not tell an old request from a new one.
+    if (msg.messageTimestamp == null) return null;
+    return {
+        wamid: msg.key.id,
+        body: described.body,
+        quotedWamid: described.quotedWamid || null,
+        occurredAt: new Date(toNumber(msg.messageTimestamp) * 1000).toISOString(),
+    };
+}
+
 /** Baileys receipt status (proto.WebMessageInfo.Status) → CRM status. */
 export function receiptStatus(status) {
     switch (status) {

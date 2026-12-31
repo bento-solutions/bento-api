@@ -5,6 +5,8 @@ const int = (value, fallback) => {
     return Number.isFinite(n) ? n : fallback;
 };
 
+const list = value => (value || '').split(',').map(s => s.trim()).filter(Boolean);
+
 /**
  * Reads configuration from the environment. Secrets are validated up front: a bot that started
  * with an empty API key would accept sends from anyone who can reach it, and one with an empty
@@ -39,7 +41,10 @@ export function loadConfig(env = process.env) {
         // receiver's outage holds back the other. Off unless MIRROR_WEBHOOK_URL is set.
         mirrorWebhookUrl: env.MIRROR_WEBHOOK_URL || '',
         mirrorWebhookSecret: env.MIRROR_WEBHOOK_SECRET || '',
-        mirrorSessionIds: (env.MIRROR_SESSION_IDS || '').split(',').map(s => s.trim()).filter(Boolean),
+        mirrorSessionIds: list(env.MIRROR_SESSION_IDS),
+        // Of those, the sessions whose chat with their own number is passed on too, to the mirror
+        // only: a clinic writes its appointments there. Off for every session not named.
+        mirrorSelfChatSessionIds: list(env.MIRROR_SELF_CHAT_SESSION_IDS),
     };
     const problems = [];
     if (config.apiKey.length < 32) problems.push('API_KEY must be at least 32 characters (openssl rand -hex 32)');
@@ -50,5 +55,7 @@ export function loadConfig(env = process.env) {
         if (config.mirrorWebhookSecret.length < 32) problems.push('MIRROR_WEBHOOK_SECRET must be at least 32 characters');
         if (config.mirrorSessionIds.length === 0) problems.push('MIRROR_SESSION_IDS must name the sessions to mirror');
     }
+    const unmirrored = config.mirrorSelfChatSessionIds.filter(id => !config.mirrorWebhookUrl || !config.mirrorSessionIds.includes(id));
+    if (unmirrored.length) problems.push('MIRROR_SELF_CHAT_SESSION_IDS may only name sessions of a configured mirror');
     return { config, problems };
 }
