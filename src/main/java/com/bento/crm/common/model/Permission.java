@@ -135,6 +135,11 @@ public enum Permission {
     CALENDAR_READ("CALENDAR_READ"),
     CALENDAR_WRITE("CALENDAR_WRITE"),
 
+    // Data import: bringing companies, contacts, products, tasks and events in from a CSV or XLSX file, and seeing the
+    // history of imports. Each kind of record also needs the permission that creates it by hand, and removing an
+    // import the permission that deletes it by hand.
+    DATA_IMPORT("DATA_IMPORT"),
+
     // Personal API tokens (for AI agents and integrations).
     API_TOKENS_MANAGE("API_TOKENS_MANAGE"),
 
@@ -166,6 +171,7 @@ public enum Permission {
                     LEDGER_READ, LEDGER_WRITE, LEDGER_CLOSE, PAYROLL_SETTINGS_WRITE,
                     HR_READ, HR_WRITE, PAYROLL_READ, PAYROLL_WRITE, SELF_SERVICE, ACCESS_MANAGE,
                     CALENDAR_READ, CALENDAR_WRITE,
+                    DATA_IMPORT,
                     API_TOKENS_MANAGE,
                     ADMIN_ACCESS
             );
@@ -188,6 +194,7 @@ public enum Permission {
                     WHATSAPP_READ, WHATSAPP_READ_ALL, WHATSAPP_SEND, WHATSAPP_DRAFT,
                     LEDGER_READ, LEDGER_WRITE, SELF_SERVICE,
                     CALENDAR_READ, CALENDAR_WRITE,
+                    DATA_IMPORT,
                     API_TOKENS_MANAGE
             );
             case SALESPERSON -> Set.of(

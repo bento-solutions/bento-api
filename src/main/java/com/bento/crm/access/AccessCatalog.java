@@ -79,6 +79,8 @@ public final class AccessCatalog {
                 AUTOMATION_RULES_DELETE, GROUPS_DELETE);
         role("USERS_AND_ACCESS", "ADMIN", USERS_READ, USERS_WRITE, TEAMS_READ, TEAMS_WRITE, TEAMS_CREATE, TEAMS_DELETE,
                 ACCESS_MANAGE);
+        // Importing files; what may be imported still follows the person's other access roles.
+        role("DATA_IMPORT", "ADMIN", DATA_IMPORT);
         role("API_TOKENS", "ADMIN", API_TOKENS_MANAGE);
         role("ADMINISTRATION", "ADMIN", ADMIN_ACCESS);
     }
