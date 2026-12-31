@@ -31,12 +31,15 @@ for var in WHATSAPP_BOT_API_KEY BAILEYS_WEBHOOK_SECRET; do
 done
 
 # Session keys live here. Owned by the container's node user (1000) and closed to everyone else.
-DATA_DIR="$(dc config --format json | python3 -c 'import json,sys; v=json.load(sys.stdin)["services"]["whatsapp-bot"]["volumes"][0]; print(v["source"])')"
-if [ ! -d "$DATA_DIR" ]; then
+# Read from the YAML: Compose 2.25 on the server ignores `--format json`.
+DATA_DIR="$(dc config whatsapp-bot | awk '$1 == "source:" { print $2; exit }')"
+: "${DATA_DIR:?no data directory in the whatsapp-bot service of $COMPOSE_FILE}"
+# sudo only when something has to change: the deploy user may not have it without a password.
+if [ "$(stat -c '%u:%g %a' "$DATA_DIR" 2>/dev/null)" != "1000:1000 700" ]; then
   sudo -n mkdir -p "$DATA_DIR"
+  sudo -n chown 1000:1000 "$DATA_DIR"
+  sudo -n chmod 700 "$DATA_DIR"
 fi
-sudo -n chown 1000:1000 "$DATA_DIR"
-sudo -n chmod 700 "$DATA_DIR"
 
 # Persist the tag so a manual `docker compose --profile whatsapp up -d` keeps this version.
 if grep -q '^WHATSAPP_BOT_IMAGE_TAG=' .env; then
